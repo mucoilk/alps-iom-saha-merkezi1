@@ -1,4 +1,5 @@
 import datetime
+import hmac
 import io
 import json
 import os
@@ -21,10 +22,82 @@ st.set_page_config(
     layout="wide",
 )
 
-st.title("🛰️ ALPS – IOM EDF Yönetici Kontrol, Canlı Saha, Rota ve Firma Raporlama Merkezi")
-st.caption(
-    "Canlı ekip takibi, sönen renkli harita, plan-gerçekleşen sapma/gecikme alarmları, Kobo puan cetveli analizi ve her firma için fotoğraflı tek sayfalık PDF değerlendirme raporu."
-)
+# ---------------------------------------------------------
+# KULLANICI ADI & PAROLA GİRİŞ KONTROLÜ
+# ---------------------------------------------------------
+DEFAULT_USERS = {
+    "mucahit": "ALPS2026!",
+    "yonetici": "IOM2026!",
+}
+
+
+def get_authorized_users() -> dict[str, str]:
+    try:
+        if "users" in st.secrets:
+            return {str(k).strip().lower(): str(v) for k, v in dict(st.secrets["users"]).items()}
+    except Exception:
+        pass
+    return DEFAULT_USERS
+
+
+def check_login() -> bool:
+    if st.session_state.get("authenticated", False):
+        return True
+
+    st.markdown(
+        """
+        <div style="max-width:440px;margin:48px auto 16px auto;padding:24px;border-radius:12px;
+                    background:#0F172A;border:1px solid #334155;color:#F8FAFC;">
+            <h3 style="margin:0 0 6px 0;color:#93C5FD;">🔐 ALPS – IOM EDF Yönetim Merkezi</h3>
+            <p style="margin:0;font-size:13px;color:#CBD5E1;">
+                Saha doğrulama verilerine, harita takibine ve firma PDF raporlarına erişmek için giriş yapın.
+            </p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    _, col_m, _ = st.columns([1, 1.3, 1])
+    with col_m:
+        with st.form("login_form", clear_on_submit=False):
+            username = st.text_input("Kullanıcı Adı", placeholder="Örn: mucahit veya yonetici")
+            password = st.text_input("Parola", type="password", placeholder="Parolanızı giriniz")
+            submitted = st.form_submit_button("Giriş Yap", use_container_width=True)
+
+            if submitted:
+                users_db = get_authorized_users()
+                u_clean = username.strip().lower()
+                expected_pw = users_db.get(u_clean)
+                if expected_pw is not None and hmac.compare_digest(str(password), str(expected_pw)):
+                    st.session_state["authenticated"] = True
+                    st.session_state["current_user"] = u_clean
+                    st.rerun()
+                else:
+                    st.error("Kullanıcı adı veya parola hatalı.")
+
+        st.caption(
+            "Varsayılan giriş: `mucahit` / `ALPS2026!` veya `yonetici` / `IOM2026!` "
+            "(Streamlit Cloud Secrets üzerinden değiştirebilirsiniz)."
+        )
+    return False
+
+
+if not check_login():
+    st.stop()
+
+hdr_c1, hdr_c2 = st.columns([5, 1])
+with hdr_c1:
+    st.title("🛰️ ALPS – IOM EDF Yönetici Kontrol, Canlı Saha, Rota ve Firma Raporlama Merkezi")
+    st.caption(
+        "Canlı ekip takibi, sönen renkli harita, plan-gerçekleşen sapma/gecikme alarmları, Kobo puan cetveli analizi ve her firma için fotoğraflı tek sayfalık PDF değerlendirme raporu."
+    )
+with hdr_c2:
+    st.write("")
+    st.caption(f"👤 Kullanıcı: **{st.session_state.get('current_user', '-')}**")
+    if st.button("🚪 Çıkış Yap", use_container_width=True):
+        st.session_state["authenticated"] = False
+        st.session_state.pop("current_user", None)
+        st.rerun()
 
 CACHE_DATA_FILE = "alps_kobo_cache.json"
 CACHE_META_FILE = "alps_kobo_meta.json"
@@ -40,7 +113,7 @@ DEFAULT_PROVINCE_DISTRICTS: dict[str, list[str]] = {
     "Bursa": ["Büyükorhan", "Gemlik", "Gürsu", "Harmancık", "İnegöl", "İznik", "Karacabey", "Keles", "Kestel", "Mudanya", "Mustafakemalpaşa", "Nilüfer", "Orhaneli", "Orhangazi", "Osmangazi", "Yenişehir", "Yıldırım"],
     "Gaziantep": ["Araban", "İslahiye", "Karkamış", "Nizip", "Nurdağı", "Oğuzeli", "Şahinbey", "Şehitkamil", "Yavuzeli"],
     "Hatay": ["Altınözü", "Antakya", "Arsuz", "Belen", "Defne", "Dörtyol", "Erzin", "Hassa", "İskenderun", "Kırıkhan", "Kumlu", "Payas", "Reyhanlı", "Samandağ", "Yayladağı"],
-    "İstanbul": ["Adalar", "Arnavutköy", "Ataşehir", "Avcılar", "Bağcılar", "Bahçelievler", "Bakırköy", "Başakşehir", "Bayrampaşa", "Beşiktaş", "Beykoz", "Beylikdüzü", "Beyoğlu", "Büyükçekmece", "Çatalca", "Çekmeköy", "Esenler", "Esenyurt", "Eyüpsultan", "Fatih", "Gaziosiosmanpaşa", "Güngören", "Kadıköy", "Kağıthane", "Kartal", "Küçükçekmece", "Maltepe", "Pendik", "Sancaktepe", "Sarıyer", "Şile", "Şişli", "Sultanbeyli", "Sultangazi", "Tuzla", "Ümraniye", "Üsküdar", "Zeytinburnu"],
+    "İstanbul": ["Adalar", "Arnavutköy", "Ataşehir", "Avcılar", "Bağcılar", "Bahçelievler", "Bakırköy", "Başakşehir", "Bayrampaşa", "Beşiktaş", "Beykoz", "Beylikdüzü", "Beyoğlu", "Büyükçekmece", "Çatalca", "Çekmeköy", "Esenler", "Esenyurt", "Eyüpsultan", "Fatih", "Gaziosmanpaşa", "Güngören", "Kadıköy", "Kağıthane", "Kartal", "Küçükçekmece", "Maltepe", "Pendik", "Sancaktepe", "Sarıyer", "Şile", "Şişli", "Sultanbeyli", "Sultangazi", "Tuzla", "Ümraniye", "Üsküdar", "Zeytinburnu"],
     "İzmir": ["Aliağa", "Balçova", "Bayındır", "Bayraklı", "Bergama", "Beydağ", "Bornova", "Buca", "Çeşme", "Çiğli", "Dikili", "Foça", "Gaziemir", "Güzelbahçe", "Karabağlar", "Karaburun", "Karşıyaka", "Kemalpaşa", "Kınık", "Kiraz", "Konak", "Menderes", "Menemen", "Narlıdere", "Ödemiş", "Seferihisar", "Selçuk", "Tire", "Torbalı", "Urla"],
     "Kahramanmaraş": ["Afşin", "Andırın", "Çağlayancerit", "Dulkadiroğlu", "Ekinözü", "Elbistan", "Göksun", "Nurhak", "Onikişubat", "Pazarcık", "Türkoğlu"],
     "Kayseri": ["Akkışla", "Bünyan", "Develi", "Felahiye", "Hacılar", "İncesu", "Kocasinan", "Melikgazi", "Özvatan", "Pınarbaşı", "Sarıoğlan", "Sarız", "Talas", "Tomarza", "Yahyalı", "Yeşilhisar"],
@@ -100,6 +173,17 @@ GAP_LABELS = {
     "equipment_mismatch": "Talep edilen makine mevcut üretim süreciyle uyumsuz",
 }
 
+VALUE_TR_MAP = {
+    "yes": "Evet", "no": "Hayır", "partial": "Kısmen", "na": "Uygulanamaz",
+    "full": "Tam Aktif", "seasonal": "Sezonluk", "temporarily_closed": "Geçici Kapalı", "dormant": "Faaliyetsiz",
+    "adequate": "Yeterli", "partially_adequate": "Kısmen Yeterli", "inadequate": "Yetersiz",
+    "good": "İyi", "mixed": "Orta/Karışık", "poor": "Yetersiz/Bozuk",
+    "valid": "Geçerli", "invalid": "Geçersiz",
+    "strong": "Güçlü", "reasonable": "Makul", "unsupported": "Yetersiz",
+    "limited": "Sınırlı", "insufficient": "Yetersiz",
+    "proceed": "PROCEED", "conditional": "CONDITIONAL", "do_not_proceed": "DO NOT PROCEED",
+}
+
 
 def get_team_rgba(team_code: str) -> list[int]:
     t = str(team_code).strip().upper()
@@ -121,8 +205,9 @@ def find_col(columns: list[str], candidates: list[str]) -> str | None:
             if cand.lower() in cl:
                 return c
     return None
+
+
 def normalize_kobo_columns(df: pd.DataFrame) -> pd.DataFrame:
-    """Kobo API/CSV çıktısındaki 'grp_a/workers_total' gibi grup ön eklerini temizler."""
     out = df.copy()
     rename_dict = {}
     existing = set(out.columns)
@@ -136,6 +221,7 @@ def normalize_kobo_columns(df: pd.DataFrame) -> pd.DataFrame:
         out = out.rename(columns=rename_dict)
     return out
 
+
 def safe_str(row: pd.Series, col_name: str, default: str = "-") -> str:
     if not col_name or col_name not in row.index:
         return default
@@ -143,7 +229,9 @@ def safe_str(row: pd.Series, col_name: str, default: str = "-") -> str:
     if val is None or (isinstance(val, float) and np.isnan(val)):
         return default
     s = str(val).strip()
-    return s if s and s.lower() not in {"nan", "none", "null"} else default
+    if not s or s.lower() in {"nan", "none", "null"}:
+        return default
+    return VALUE_TR_MAP.get(s.lower(), s)
 
 
 def parse_geopoint(val) -> tuple[float | None, float | None]:
@@ -168,6 +256,124 @@ def parse_geopoint(val) -> tuple[float | None, float | None]:
     if len(nums) >= 2 and -90 <= nums[0] <= 90 and -180 <= nums[1] <= 180:
         return nums[0], nums[1]
     return None, None
+
+
+def get_db_url() -> str | None:
+    try:
+        if "database" in st.secrets and "url" in st.secrets["database"]:
+            u = str(st.secrets["database"]["url"]).strip()
+            if u:
+                return u
+    except Exception:
+        pass
+    env_u = os.environ.get("DATABASE_URL", "").strip()
+    return env_u or None
+
+
+def get_kobo_secrets() -> tuple[str, str, str, bool, int]:
+    base_u, uid_v, tok_v = "https://kf.kobotoolbox.org", "", ""
+    auto_sync = True
+    cooldown = 30
+    try:
+        if "kobo" in st.secrets:
+            ks = st.secrets["kobo"]
+            base_u = str(ks.get("base_url", base_u)).strip() or base_u
+            uid_v = str(ks.get("asset_uid", "")).strip()
+            tok_v = str(ks.get("api_token", "")).strip()
+            if "auto_sync" in ks:
+                auto_sync = bool(ks.get("auto_sync"))
+            if "sync_cooldown_sec" in ks:
+                cooldown = max(5, int(ks.get("sync_cooldown_sec", 30)))
+    except Exception:
+        pass
+    return base_u, uid_v, tok_v, auto_sync, cooldown
+
+
+def sync_kobo_now(base_url: str, asset_uid: str, api_token: str, fmt: str = "json", persist_db: bool = True) -> tuple[bool, str]:
+    fetched = fetch_kobo_submissions(base_url, asset_uid, api_token, fmt=fmt)
+    st.session_state.kobo_df = fetched
+    st.session_state.kobo_label = f"Kobo Canlı ({datetime.datetime.now().strftime('%H:%M:%S')})"
+    st.session_state.last_kobo_sync_ts = datetime.datetime.now().timestamp()
+    save_kobo_cache(fetched, st.session_state.kobo_label)
+    db_msg = ""
+    if persist_db:
+        _, db_msg = save_kobo_to_db(fetched, st.session_state.kobo_label)
+    return True, f"{len(fetched)} kayıt güncellendi. {db_msg}".strip()
+
+def init_pg_table(db_url: str):
+    import psycopg2
+    with psycopg2.connect(db_url, connect_timeout=10) as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                CREATE TABLE IF NOT EXISTS kobo_submissions (
+                    id SERIAL PRIMARY KEY,
+                    source_label TEXT,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    payload_json JSONB NOT NULL
+                );
+                """
+            )
+        conn.commit()
+
+
+def save_kobo_to_db(df: pd.DataFrame, label: str) -> tuple[bool, str]:
+    db_url = get_db_url()
+    if not db_url:
+        return False, "Veritabanı URL tanımlı değil (yerel önbellek kullanıldı)."
+    try:
+        import psycopg2
+        from psycopg2.extras import Json
+        init_pg_table(db_url)
+        safe_df = df.drop(columns=["_raw_attachments"], errors="ignore").copy()
+        records = json.loads(safe_df.to_json(orient="records", force_ascii=False, date_format="iso"))
+        with psycopg2.connect(db_url, connect_timeout=10) as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM kobo_submissions;")
+                cur.execute(
+                    "INSERT INTO kobo_submissions (source_label, updated_at, payload_json) VALUES (%s, %s, %s);",
+                    (label, datetime.datetime.now(), Json(records)),
+                )
+            conn.commit()
+        return True, f"PostgreSQL veritabanına {len(records)} kayıt kalıcı olarak kaydedildi."
+    except Exception as exc:
+        return False, f"PostgreSQL kayıt uyarısı: {exc}"
+
+
+def load_kobo_from_db() -> tuple[pd.DataFrame | None, str | None]:
+    db_url = get_db_url()
+    if not db_url:
+        return None, None
+    try:
+        import psycopg2
+        init_pg_table(db_url)
+        with psycopg2.connect(db_url, connect_timeout=10) as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT source_label, updated_at, payload_json FROM kobo_submissions ORDER BY id DESC LIMIT 1;")
+                row = cur.fetchone()
+        if row and row[2]:
+            recs = row[2] if isinstance(row[2], list) else json.loads(row[2])
+            if recs:
+                df = pd.DataFrame(recs)
+                src_lbl = row[0] or "PostgreSQL Saha Verisi"
+                return df, f"{src_lbl} (SQL Kalıcı)"
+    except Exception:
+        return None, None
+    return None, None
+
+
+def clear_kobo_db():
+    db_url = get_db_url()
+    if not db_url:
+        return
+    try:
+        import psycopg2
+        with psycopg2.connect(db_url, connect_timeout=10) as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM kobo_submissions;")
+            conn.commit()
+    except Exception:
+        pass
 
 
 def save_kobo_cache(df: pd.DataFrame, label: str):
@@ -315,7 +521,7 @@ def fetch_kobo_submissions(base_url: str, asset_uid: str, api_token: str, fmt: s
     if fmt == "csv":
         resp = requests.get(f"{clean_base}/api/v2/assets/{clean_uid}/data.csv", headers=headers, timeout=30)
         resp.raise_for_status()
-        return pd.read_csv(io.StringIO(resp.text))
+        return normalize_kobo_columns(pd.read_csv(io.StringIO(resp.text)))
     resp = requests.get(f"{clean_base}/api/v2/assets/{clean_uid}/data.json", headers=headers, timeout=30)
     resp.raise_for_status()
     payload = resp.json()
@@ -323,7 +529,7 @@ def fetch_kobo_submissions(base_url: str, asset_uid: str, api_token: str, fmt: s
     df = pd.json_normalize(results)
     if isinstance(results, list) and len(results) == len(df):
         df["_raw_attachments"] = [item.get("_attachments", []) for item in results]
-    return df
+    return normalize_kobo_columns(df)
 
 
 def generate_demo_kobo() -> pd.DataFrame:
@@ -365,30 +571,36 @@ def generate_demo_kobo() -> pd.DataFrame:
 
 
 def init_app_state():
-    if "prov_districts" not in st.session_state:
-        st.session_state.prov_districts = {k: list(v) for k, v in DEFAULT_PROVINCE_DISTRICTS.items()}
-    if "city_df" not in st.session_state:
-        st.session_state.city_df = pd.DataFrame(
-            [{"İl": k, "Firma_Sayisi": v, "Aktif": True} for k, v in DEFAULT_CITY_COUNTS.items()]
-        )
-    if "teams_df" not in st.session_state:
-        st.session_state.teams_df = pd.DataFrame(DEFAULT_TEAMS_LIST)
-    if "district_df" not in st.session_state:
-        d_rows = []
-        for prov, dists in st.session_state.prov_districts.items():
-            for d_name in dists:
-                d_rows.append({"İl": prov, "İlçe": d_name, "Firma_Sayisi": 0, "Sira": 1})
-        st.session_state.district_df = pd.DataFrame(d_rows)
     if "kobo_df" not in st.session_state:
-        cached_df, cached_label = load_kobo_cache()
-        if cached_df is not None and not cached_df.empty:
-            st.session_state.kobo_df = cached_df
-            st.session_state.kobo_label = cached_label
-        else:
-            st.session_state.kobo_df = generate_demo_kobo()
-            st.session_state.kobo_label = "Örnek Demo Saha Verisi (8 Firma)"
-    if "uploaded_media_bytes" not in st.session_state:
-        st.session_state.uploaded_media_bytes = {}
+        sec_url, sec_uid, sec_tok, sec_auto, _ = get_kobo_secrets()
+        loaded_from_kobo = False
+
+        if sec_auto and sec_uid and sec_tok:
+            try:
+                fetched = fetch_kobo_submissions(sec_url, sec_uid, sec_tok, fmt="json")
+                if fetched is not None and not fetched.empty:
+                    st.session_state.kobo_df = normalize_kobo_columns(fetched)
+                    st.session_state.kobo_label = f"Kobo Otomatik ({datetime.datetime.now().strftime('%H:%M:%S')})"
+                    st.session_state.last_kobo_sync_ts = datetime.datetime.now().timestamp()
+                    save_kobo_cache(st.session_state.kobo_df, st.session_state.kobo_label)
+                    save_kobo_to_db(st.session_state.kobo_df, st.session_state.kobo_label)
+                    loaded_from_kobo = True
+            except Exception:
+                loaded_from_kobo = False
+
+        if not loaded_from_kobo:
+            db_df, db_label = load_kobo_from_db()
+            if db_df is not None and not db_df.empty:
+                st.session_state.kobo_df = normalize_kobo_columns(db_df)
+                st.session_state.kobo_label = db_label
+            else:
+                cached_df, cached_label = load_kobo_cache()
+                if cached_df is not None and not cached_df.empty:
+                    st.session_state.kobo_df = normalize_kobo_columns(cached_df)
+                    st.session_state.kobo_label = cached_label
+                else:
+                    st.session_state.kobo_df = generate_demo_kobo()
+                    st.session_state.kobo_label = "Örnek Demo Saha Verisi (8 Firma)"
 
 
 init_app_state()
@@ -526,8 +738,7 @@ def run_route_simulation(
 
 
 def prepare_kobo_processed(raw_df: pd.DataFrame, col_map: dict, decay_hours: float) -> pd.DataFrame:
-    raw_df = normalize_kobo_columns(raw_df)
-    df = raw_df.copy()
+    df = normalize_kobo_columns(raw_df)
     c_team = col_map.get("team")
     c_time = col_map.get("time")
     c_geo = col_map.get("geo")
@@ -643,7 +854,7 @@ def resolve_row_images(row: pd.Series, media_store: dict[str, bytes], kobo_token
     for f_col, f_label in photo_fields:
         val = safe_str(row, f_col, "")
         img_obj = None
-        if val:
+        if val and val != "-":
             base_fn = os.path.basename(val)
             if base_fn in media_store:
                 try:
@@ -659,7 +870,7 @@ def resolve_row_images(row: pd.Series, media_store: dict[str, bytes], kobo_token
                     img_obj = None
 
         if img_obj is None:
-            sub = f"Dosya: {val}" if val else "Saha görseli eklenmedi / yüklenmedi"
+            sub = f"Dosya: {val}" if (val and val != "-") else "Saha görseli eklenmedi / yüklenmedi"
             img_obj = make_placeholder_photo(f_label, sub)
         resolved.append((f_label, img_obj))
     return resolved
@@ -785,10 +996,10 @@ def draw_single_company_page(
 
     y -= 52
 
-    r_code = safe_str(row, "readiness_emp_machinery", "-")
-    r_text = READINESS_LABELS.get(r_code, r_code)
-    g_code = safe_str(row, "readiness_gap_type", "")
-    g_text = GAP_LABELS.get(g_code, g_code)
+    r_code = str(row.get("readiness_emp_machinery") or "-").strip()
+    r_text = READINESS_LABELS.get(r_code, safe_str(row, "readiness_emp_machinery", "-"))
+    g_code = str(row.get("readiness_gap_type") or "").strip()
+    g_text = GAP_LABELS.get(g_code, safe_str(row, "readiness_gap_type", ""))
     act_note = safe_str(row, "readiness_action_note", "")
 
     c.setFillColorRGB(0.996, 0.969, 0.878)
@@ -799,8 +1010,8 @@ def draw_single_company_page(
     c.drawString(margin + 8, y - 14, f"Düzenli İstihdam & Makine Alımı Hazırlığı: {r_text}")
     c.setFillColorRGB(0.118, 0.161, 0.231)
     c.setFont(font_reg, 8)
-    gap_line = f"Darboğaz / Eksik Alanı: {g_text}" if g_text else "Darboğaz / Eksik Alanı: Yok – Doğrudan uygulamaya hazır"
-    if act_note:
+    gap_line = f"Darboğaz / Eksik Alanı: {g_text}" if (g_text and g_text != "-") else "Darboğaz / Eksik Alanı: Yok – Doğrudan uygulamaya hazır"
+    if act_note and act_note != "-":
         gap_line += f" | Not: {act_note[:75]}"
     c.drawString(margin + 8, y - 31, gap_line)
 
@@ -848,9 +1059,9 @@ def draw_single_company_page(
     cond_txt = safe_str(row, "conditions_required", "")
     risk_txt = safe_str(row, "safeguarding_fraud_note", safe_str(row, "tax_ssi_legal_note", ""))
     full_comment = reason_txt
-    if cond_txt:
+    if cond_txt and cond_txt != "-":
         full_comment += f" | Şartlar: {cond_txt}"
-    if risk_txt:
+    if risk_txt and risk_txt != "-":
         full_comment += f" | Kritik Not: {risk_txt}"
 
     c.setFillColorRGB(0.973, 0.980, 0.988)
@@ -937,14 +1148,18 @@ all_cities_list = sorted(
     | set(st.session_state.prov_districts.keys())
 )
 
+sec_kobo_url, sec_kobo_uid, sec_kobo_tok = get_kobo_secrets()
+db_active = bool(get_db_url())
+
 with st.sidebar:
     st.header("📡 1. KoboToolbox Bağlantısı")
+    st.caption(f"Kalıcı SQL Durumu: **{'Aktif' if db_active else 'Yerel Önbellek'}**")
     kobo_mode = st.radio("Veri kaynağı", ["Kobo REST API (Canlı Çek)", "CSV / XLSX / JSON Yükle", "Örnek Demo Verisi"])
-    k_tok_val = ""
+    k_tok_val = sec_kobo_tok
     if kobo_mode == "Kobo REST API (Canlı Çek)":
-        k_url = st.text_input("Kobo Sunucu URL", value="https://kf.kobotoolbox.org")
-        k_uid = st.text_input("Form / Asset UID")
-        k_tok_val = st.text_input("API Token", type="password")
+        k_url = st.text_input("Kobo Sunucu URL", value=sec_kobo_url)
+        k_uid = st.text_input("Form / Asset UID", value=sec_kobo_uid)
+        k_tok_val = st.text_input("API Token", value=sec_kobo_tok, type="password")
         k_fmt = st.selectbox("Format", ["json", "csv"], index=0)
         if st.button("🔄 Kobo'dan Veriyi Çek", use_container_width=True):
             if k_uid.strip() and k_tok_val.strip():
@@ -953,7 +1168,8 @@ with st.sidebar:
                     st.session_state.kobo_df = fetched
                     st.session_state.kobo_label = f"Kobo API ({datetime.datetime.now().strftime('%H:%M:%S')})"
                     save_kobo_cache(fetched, st.session_state.kobo_label)
-                    st.success(f"{len(fetched)} kayıt çekildi ve önbelleğe kaydedildi.")
+                    _, msg_db = save_kobo_to_db(fetched, st.session_state.kobo_label)
+                    st.success(f"{len(fetched)} kayıt çekildi. {msg_db}")
                 except Exception as exc:
                     st.error(f"API Hatası: {exc}")
             else:
@@ -963,18 +1179,21 @@ with st.sidebar:
         if k_up is not None:
             fn = k_up.name.lower()
             if fn.endswith(".csv"):
-                df_up = pd.read_csv(io.BytesIO(k_up.getvalue()))
+                df_up = normalize_kobo_columns(pd.read_csv(io.BytesIO(k_up.getvalue())))
             elif fn.endswith(".xlsx"):
-                df_up = pd.read_excel(io.BytesIO(k_up.getvalue()))
+                df_up = normalize_kobo_columns(pd.read_excel(io.BytesIO(k_up.getvalue())))
             else:
                 jd = json.load(io.BytesIO(k_up.getvalue()))
-                df_up = pd.json_normalize(jd.get("results", jd if isinstance(jd, list) else []))
+                df_up = normalize_kobo_columns(pd.json_normalize(jd.get("results", jd if isinstance(jd, list) else [])))
             st.session_state.kobo_df = df_up
             st.session_state.kobo_label = f"Dosya: {k_up.name}"
             save_kobo_cache(df_up, st.session_state.kobo_label)
+            _, msg_db = save_kobo_to_db(df_up, st.session_state.kobo_label)
+            st.success(f"{len(df_up)} kayıt yüklendi. {msg_db}")
     else:
         if st.button("🧪 Demo Veriyi Yenile", use_container_width=True):
             clear_kobo_cache()
+            clear_kobo_db()
             st.session_state.kobo_df = generate_demo_kobo()
             st.session_state.kobo_label = "Örnek Demo Saha Verisi (8 Firma)"
 
@@ -1018,7 +1237,6 @@ with st.sidebar:
         if "prov_districts" in loaded_cfg:
             st.session_state.prov_districts = loaded_cfg["prov_districts"]
 
-k_raw = st.session_state.kobo_df
 k_raw = normalize_kobo_columns(st.session_state.kobo_df) if not st.session_state.kobo_df.empty else st.session_state.kobo_df
 k_cols = list(k_raw.columns) if not k_raw.empty else []
 col_map = {}
@@ -1388,24 +1606,3 @@ with tab_teams:
         },
         key="ed_teams_v2",
     )
-    VALUE_TR_MAP = {
-    "yes": "Evet", "no": "Hayır", "partial": "Kısmen", "na": "Uygulanamaz",
-    "full": "Tam Aktif", "seasonal": "Sezonluk", "temporarily_closed": "Geçici Kapalı", "dormant": "Faaliyetsiz",
-    "adequate": "Yeterli", "partially_adequate": "Kısmen Yeterli", "inadequate": "Yetersiz",
-    "good": "İyi", "mixed": "Orta/Karışık", "poor": "Yetersiz/Bozuk",
-    "valid": "Geçerli", "invalid": "Geçersiz",
-    "strong": "Güçlü", "reasonable": "Makul", "unsupported": "Yetersiz",
-    "limited": "Sınırlı", "insufficient": "Yetersiz",
-    "proceed": "PROCEED", "conditional": "CONDITIONAL", "do_not_proceed": "DO NOT PROCEED",
-}
-
-def safe_str(row: pd.Series, col_name: str, default: str = "-") -> str:
-    if not col_name or col_name not in row.index:
-        return default
-    val = row[col_name]
-    if val is None or (isinstance(val, float) and np.isnan(val)):
-        return default
-    s = str(val).strip()
-    if not s or s.lower() in {"nan", "none", "null"}:
-        return default
-    return VALUE_TR_MAP.get(s.lower(), s)
