@@ -792,21 +792,24 @@ def prepare_kobo_processed(raw_df: pd.DataFrame, col_map: dict, decay_hours: flo
 
 
 def register_tr_fonts():
+    base_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
     font_candidates = [
+        ("TRFont", "TRFontBold", os.path.join(base_dir, "fonts", "DejaVuSans.ttf"), os.path.join(base_dir, "fonts", "DejaVuSans-Bold.ttf")),
+        ("TRFont", "TRFontBold", os.path.join(base_dir, "DejaVuSans.ttf"), os.path.join(base_dir, "DejaVuSans-Bold.ttf")),
         ("TRFont", "TRFontBold", "C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf"),
         ("TRFont", "TRFontBold", "C:/Windows/Fonts/calibri.ttf", "C:/Windows/Fonts/calibrib.ttf"),
         ("TRFont", "TRFontBold", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
         ("TRFont", "TRFontBold", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
     ]
     for reg_name, bold_name, p_reg, p_bold in font_candidates:
-        if os.path.exists(p_reg):
+        if p_reg and os.path.exists(p_reg):
             try:
                 if reg_name not in pdfmetrics.getRegisteredFontNames():
                     pdfmetrics.registerFont(TTFont(reg_name, p_reg))
-                if os.path.exists(p_bold) and bold_name not in pdfmetrics.getRegisteredFontNames():
+                if p_bold and os.path.exists(p_bold) and bold_name not in pdfmetrics.getRegisteredFontNames():
                     pdfmetrics.registerFont(TTFont(bold_name, p_bold))
-                else:
-                    bold_name = reg_name
+                elif bold_name not in pdfmetrics.getRegisteredFontNames():
+                    pdfmetrics.registerFont(TTFont(bold_name, p_reg))
                 return reg_name, bold_name
             except Exception:
                 continue
