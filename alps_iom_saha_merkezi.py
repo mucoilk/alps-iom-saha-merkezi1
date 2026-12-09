@@ -1144,8 +1144,14 @@ def build_companies_zip(df_rows: pd.DataFrame, media_store: dict[str, bytes], ko
 
 
 all_cities_list = sorted(
-    set(st.session_state.city_df["İl"].dropna().astype(str).tolist())
-    | set(st.session_state.prov_districts.keys())
+   city_df_now = st.session_state.get("city_df")
+city_names = []
+if isinstance(city_df_now, pd.DataFrame) and not city_df_now.empty and "İl" in city_df_now.columns:
+    city_names = city_df_now["İl"].dropna().astype(str).tolist()
+
+all_cities_list = sorted(
+    set(city_names) | set(st.session_state.get("prov_districts", {}).keys())
+)
 )
 
 sec_kobo_url, sec_kobo_uid, sec_kobo_tok = get_kobo_secrets()
