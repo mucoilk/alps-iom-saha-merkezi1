@@ -195,12 +195,12 @@ def get_team_hex(team_code: str) -> str:
 
 
 def find_col(columns: list[str], candidates: list[str]) -> str | None:
-    col_map = {c.lower().strip(): c for c in columns}
+    col_map = {str(c).lower().strip(): c for c in columns}
     for cand in candidates:
         if cand.lower() in col_map:
             return col_map[cand.lower()]
     for c in columns:
-        cl = c.lower()
+        cl = str(c).lower()
         for cand in candidates:
             if cand.lower() in cl:
                 return c
@@ -288,17 +288,6 @@ def get_kobo_secrets() -> tuple[str, str, str, bool, int]:
         pass
     return base_u, uid_v, tok_v, auto_sync, cooldown
 
-
-def sync_kobo_now(base_url: str, asset_uid: str, api_token: str, fmt: str = "json", persist_db: bool = True) -> tuple[bool, str]:
-    fetched = fetch_kobo_submissions(base_url, asset_uid, api_token, fmt=fmt)
-    st.session_state.kobo_df = fetched
-    st.session_state.kobo_label = f"Kobo Canlı ({datetime.datetime.now().strftime('%H:%M:%S')})"
-    st.session_state.last_kobo_sync_ts = datetime.datetime.now().timestamp()
-    save_kobo_cache(fetched, st.session_state.kobo_label)
-    db_msg = ""
-    if persist_db:
-        _, db_msg = save_kobo_to_db(fetched, st.session_state.kobo_label)
-    return True, f"{len(fetched)} kayıt güncellendi. {db_msg}".strip()
 
 def init_pg_table(db_url: str):
     import psycopg2
@@ -571,59 +560,58 @@ def generate_demo_kobo() -> pd.DataFrame:
 
 
 def init_app_state():
+    if "prov_districts" not in st.session_state or not isinstance(st.session_state.prov_districts, dict):
+        st.session_state.prov_districts = {k: list(v) for k, v in DEFAULT_PROVINCE_DISTRICTS.items()}
+    if not isinstance(st.session_state.get("city_df"), pd.DataFrame) or st.session_state.city_df.empty or "İl" not in st.session_state.city_df.columns:
+        st.session_state.city_df = pd.DataFrame(
+            [{"İl": k, "Firma_Sayisi": v, "Aktif": True} for k, v in DEFAULT_CITY_COUNTS.items()]
+        )
+    if not isinstance(st.session_state.get("teams_df"), pd.DataFrame) or st.session_state.teams_df.empty or "Ekip" not in st.session_state.teams_df.columns:
+        st.session_state.teams_df = pd.DataFrame(DEFAULT_TEAMS_LIST)
+    if not isinstance(st.session_state.get("district_df"), pd.DataFrame) or st.session_state.district_df.empty or "İl" not in st.session_state.district_df.columns:
+        d_rows = []
+        for prov, dists in st.session_state.prov_districts.items():
+            for d_name in dists:
+                d_rows.append({"İl": prov, "İlçe": d_name, "Firma_Sayisi": 0, "Sira": 1})
+        st.session_state.district_df = pd.DataFrame(d_rows)
     if "kobo_df" not in st.session_state:
-        sec_url, sec_uid, sec_tok, sec_auto, _ = get_kobo_secrets()
-        loaded_from_kobo = False
-
-        if sec_auto and sec_uid and sec_tok:
-            try:
-                fetched = fetch_kobo_submissions(sec_url, sec_uid, sec_tok, fmt="json")
-                if fetched is not None and not fetched.empty:
-                    st.session_state.kobo_df = normalize_kobo_columns(fetched)
-                    st.session_state.kobo_label = f"Kobo Otomatik ({datetime.datetime.now().strftime('%H:%M:%S')})"
-                    st.session_state.last_kobo_sync_ts = datetime.datetime.now().timestamp()
-                    save_kobo_cache(st.session_state.kobo_df, st.session_state.kobo_label)
-                    save_kobo_to_db(st.session_state.kobo_df, st.session_state.kobo_label)
-                    loaded_from_kobo = True
-            except Exception:
-                loaded_from_kobo = False
-
-        if not loaded_from_kobo:
-            db_df, db_label = load_kobo_from_db()
-            if db_df is not None and not db_df.empty:
-                st.session_state.kobo_df = normalize_kobo_columns(db_df)
-                st.session_state.kobo_label = db_label
+        db_df, db_label = load_kobo_from_db()
+        if db_df is not None and not db_df.empty:
+            st.session_state.kobo_df = normalize_kobo_columns(db_df)
+            st.session_state.kobo_label = db_label
+        else:
+            cached_df, cached_label = load_kobo_cache()
+            if cached_df is not None and not cached_df.empty:
+                st.session_state.kobo_df = normalize_kobo_columns(cached_df)
+                st.session_state.kobo_label = cached_label
             else:
-                cached_df, cached_label = load_kobo_cache()
-                if cached_df is not None and not cached_df.empty:
-                    st.session_state.kobo_df = normalize_kobo_columns(cached_df)
-                    st.session_state.kobo_label = cached_label
-                else:
-                    st.session_state.kobo_df = generate_demo_kobo()
-                    st.session_state.kobo_label = "Örnek Demo Saha Verisi (8 Firma)"
+                st.session_state.kobo_df = generate_demo_kobo()
+                st.session_state.kobo_label = "Örnek Demo Saha Verisi (8 Firma)"
+    if "uploaded_media_bytes" not in st.session_state:
+        st.session_state.uploaded_media_bytes = {}
 
 
 init_app_state()
 
 
 def build_team_queues(teams_df: pd.DataFrame, city_df: pd.DataFrame, district_df: pd.DataFrame, use_district: bool) -> dict[str, dict]:
-    active_cities = city_df[city_df["Aktif"] == True].copy()
+    active_cities = city_df[city_df["Aktif"] == True].copy() if ("Aktif" in city_df.columns) else city_df.copy()
     city_totals = dict(zip(active_cities["İl"], active_cities["Firma_Sayisi"].fillna(0).astype(int)))
-    active_teams = teams_df[teams_df["Aktif"] == True].copy()
+    active_teams = teams_df[teams_df["Aktif"] == True].copy() if ("Aktif" in teams_df.columns) else teams_df.copy()
 
     city_team_count: dict[str, int] = {}
     for _, trow in active_teams.iterrows():
-        for c in [x.strip() for x in str(trow["Rota_Iller"]).split(",") if x.strip()]:
+        for c in [x.strip() for x in str(trow.get("Rota_Iller", "")).split(",") if x.strip()]:
             if c in city_totals:
                 city_team_count[c] = city_team_count.get(c, 0) + 1
 
     queues: dict[str, dict] = {}
     for _, trow in active_teams.iterrows():
-        tc = str(trow["Ekip"]).strip()
-        lead = str(trow["Sorumlu"]).strip()
+        tc = str(trow.get("Ekip", "")).strip()
+        lead = str(trow.get("Sorumlu", "")).strip()
         sup_cnt = int(trow.get("Destek_Firma", 0) or 0)
         seq = []
-        for c in [x.strip() for x in str(trow["Rota_Iller"]).split(",") if x.strip()]:
+        for c in [x.strip() for x in str(trow.get("Rota_Iller", "")).split(",") if x.strip()]:
             if c not in city_totals:
                 continue
             share_div = max(city_team_count.get(c, 1), 1)
@@ -1143,18 +1131,19 @@ def build_companies_zip(df_rows: pd.DataFrame, media_store: dict[str, bytes], ko
     return zip_buf.getvalue()
 
 
-all_cities_list = sorted(
-   city_df_now = st.session_state.get("city_df")
-city_names = []
-if isinstance(city_df_now, pd.DataFrame) and not city_df_now.empty and "İl" in city_df_now.columns:
-    city_names = city_df_now["İl"].dropna().astype(str).tolist()
+if not isinstance(st.session_state.get("city_df"), pd.DataFrame) or st.session_state.city_df.empty or "İl" not in st.session_state.city_df.columns:
+    st.session_state.city_df = pd.DataFrame(
+        [{"İl": k, "Firma_Sayisi": v, "Aktif": True} for k, v in DEFAULT_CITY_COUNTS.items()]
+    )
+if not isinstance(st.session_state.get("prov_districts"), dict):
+    st.session_state.prov_districts = {k: list(v) for k, v in DEFAULT_PROVINCE_DISTRICTS.items()}
 
 all_cities_list = sorted(
-    set(city_names) | set(st.session_state.get("prov_districts", {}).keys())
-)
+    set(st.session_state.city_df["İl"].dropna().astype(str).tolist())
+    | set(st.session_state.prov_districts.keys())
 )
 
-sec_kobo_url, sec_kobo_uid, sec_kobo_tok = get_kobo_secrets()
+sec_kobo_url, sec_kobo_uid, sec_kobo_tok, sec_kobo_auto, sec_kobo_cd = get_kobo_secrets()
 db_active = bool(get_db_url())
 
 with st.sidebar:
@@ -1234,13 +1223,15 @@ with st.sidebar:
     cfg_up = st.file_uploader("📥 JSON Yapılandırma Yükle", type=["json"], key="cfg_loader")
     if cfg_up is not None:
         loaded_cfg = json.load(cfg_up)
-        if "city_df" in loaded_cfg:
-            st.session_state.city_df = pd.DataFrame(loaded_cfg["city_df"])
-        if "teams_df" in loaded_cfg:
+        if "city_df" in loaded_cfg and isinstance(loaded_cfg["city_df"], list) and loaded_cfg["city_df"]:
+            tmp_c = pd.DataFrame(loaded_cfg["city_df"])
+            if "İl" in tmp_c.columns:
+                st.session_state.city_df = tmp_c
+        if "teams_df" in loaded_cfg and isinstance(loaded_cfg["teams_df"], list) and loaded_cfg["teams_df"]:
             st.session_state.teams_df = pd.DataFrame(loaded_cfg["teams_df"])
-        if "district_df" in loaded_cfg:
+        if "district_df" in loaded_cfg and isinstance(loaded_cfg["district_df"], list) and loaded_cfg["district_df"]:
             st.session_state.district_df = pd.DataFrame(loaded_cfg["district_df"])
-        if "prov_districts" in loaded_cfg:
+        if "prov_districts" in loaded_cfg and isinstance(loaded_cfg["prov_districts"], dict):
             st.session_state.prov_districts = loaded_cfg["prov_districts"]
 
 k_raw = normalize_kobo_columns(st.session_state.kobo_df) if not st.session_state.kobo_df.empty else st.session_state.kobo_df
