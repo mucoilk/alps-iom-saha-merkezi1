@@ -139,12 +139,12 @@ DEFAULT_CITY_COUNTS: dict[str, int] = {
 DEFAULT_TEAMS_LIST = [
     {"Ekip": "E1", "Sorumlu": "Mücahit İlkdoğan ve Gizem İlkdoğan", "Rota_Iller": "Adıyaman, Şanlıurfa, Kilis, Gaziantep", "Destek_Firma": 0, "Aktif": True},
     {"Ekip": "E2", "Sorumlu": "İbrahim Çakmak", "Rota_Iller": "İstanbul", "Destek_Firma": 0, "Aktif": True},
-    {"Ekip": "E3", "Sorumlu": "Fuat Ünalmış", "Rota_Iller": "Adana, Mersin", "Destek_Firma": 0, "Aktif": True},
-    {"Ekip": "E4", "Sorumlu": "Salih Levent Aksoydan", "Rota_Iller": "Bursa, İzmir", "Destek_Firma": 0, "Aktif": True},
-    {"Ekip": "E5", "Sorumlu": "Yasin Bayraktar", "Rota_Iller": "Hatay, Kahramanmaraş, Malatya", "Destek_Firma": 0, "Aktif": True},
+    {"Ekip": "E3", "Sorumlu": "Fuat Ünalmış ve Hasan Uluöz", "Rota_Iller": "Hatay, Kahramanmaraş, Malatya", "Destek_Firma": 0, "Aktif": True},
+    {"Ekip": "E4", "Sorumlu": "Salih Levent Aksoydan", "Rota_Iller": "Konya, Ankara", "Destek_Firma": 0, "Aktif": True},
+    {"Ekip": "E5", "Sorumlu": "Yasin Bayraktar", "Rota_Iller": "Adana, Mersin", "Destek_Firma": 0, "Aktif": True},
     {"Ekip": "E6", "Sorumlu": "Selahattin Demircan", "Rota_Iller": "Kayseri", "Destek_Firma": 0, "Aktif": True},
-    {"Ekip": "E7", "Sorumlu": "İlkay Özenç", "Rota_Iller": "Konya, Ankara", "Destek_Firma": 0, "Aktif": True},
-    {"Ekip": "E8", "Sorumlu": "Gaziantep Destek Ekibi", "Rota_Iller": "Gaziantep", "Destek_Firma": 36, "Aktif": True},
+    {"Ekip": "E7", "Sorumlu": "İlkay Özenç", "Rota_Iller": "Bursa, İzmir", "Destek_Firma": 0, "Aktif": True},
+    {"Ekip": "E8", "Sorumlu": "Emre Karacalıoğlu", "Rota_Iller": "Gaziantep", "Destek_Firma": 36, "Aktif": True},
 ]
 
 TEAM_COLORS_RGBA: dict[str, list[int]] = {
@@ -222,9 +222,11 @@ VALUE_EN_MAP = {
 }
 
 PRIME_CLASS_EN = {
-    "EVET_ONCELIKLI": "YES_PRIORITY_READY",
+    "EVET_ONCELIKLI": "PRIORITY_READY",
+    "UYGUN_ADAY": "ELIGIBLE_CANDIDATE",
     "KOSULLU_ADAY": "CONDITIONAL_CANDIDATE",
-    "UYGUN_DEGIL_VEYA_BEKLEMEDE": "NOT_ELIGIBLE_OR_PENDING",
+    "UYGUN_DEGIL_VEYA_BEKLEMEDE": "NOT_ELIGIBLE",
+    "DEGERLENDIRILMEDI": "NOT_ASSESSED",
 }
 
 
@@ -453,8 +455,8 @@ def compute_kobo_scores_row(r: pd.Series) -> dict:
             "score_financial_ohs": 0.0,
             "overall_score": 0.0,
             "critical_flag_count": 0,
-            "is_prime_candidate": "UYGUN_DEGIL_VEYA_BEKLEMEDE",
-            "system_recommendation": "do_not_proceed",
+            "is_prime_candidate": "DEGERLENDIRILMEDI",
+            "system_recommendation": "not_assessed",
         }
 
     def num_or_none(col):
@@ -505,7 +507,7 @@ def compute_kobo_scores_row(r: pd.Series) -> dict:
         )
 
     if ov_s is None:
-        ov_s = round((sp_e * 0.35) + (si_r * 0.40) + (sf_o * 0.25), 1)
+        ov_s = round((sp_e * 0.30) + (si_r * 0.40) + (sf_o * 0.30), 1)
 
     c_flags = num_or_none("critical_flag_count")
     if c_flags is None:
@@ -518,23 +520,50 @@ def compute_kobo_scores_row(r: pd.Series) -> dict:
         )
     c_flags = int(c_flags)
 
-    prime = str(r.get("is_prime_candidate", "")).strip()
-    if not prime or prime.lower() in ["nan", "none"]:
-        if readiness_val == "ready_both" and c_flags == 0 and ov_s >= 75:
-            prime = "EVET_ONCELIKLI"
-        elif readiness_val in ["ready_both", "ready_with_minor_prep"] and c_flags == 0 and ov_s >= 60:
-            prime = "KOSULLU_ADAY"
-        else:
-            prime = "UYGUN_DEGIL_VEYA_BEKLEMEDE"
+    new_hires = num_or_none("committed_new_hires")
+    sutp_cnt = num_or_none("committed_sutp")
+    if sutp_cnt is None:
+        sutp_cnt = num_or_none("committed_sutp_women")
+    emp_met = (new_hires is not None and new_hires >= 2) and (sutp_cnt is not None and sutp_cnt >= 1)
+
+    ssi_seen_raw = str(r.get("ssi_document_seen", "")).strip().lower()
+    if ssi_seen_raw in ["yes", "no"]:
+        ssi_seen = (ssi_seen_raw == "yes")
+    else:
+        ssi_seen = (num_or_none("ssi_workers") is not None)
+
+    emp_days = num_or_none("employment_ready_days")
+    mach_days = num_or_none("machinery_ready_days")
+    days_ok = (emp_days is None or emp_days <= 7) and (mach_days is None or mach_days <= 7)
+    phys_doubt = str(r.get("physical_doubt", "no")).strip().lower() == "yes"
+    tax_issue = str(r.get("tax_ssi_legal_issue", "no")).strip().lower() == "yes"
+
+    ready_elig = (
+        emp_met and ssi_seen and readiness_val == "ready_both"
+        and days_ok and c_flags == 0 and ov_s >= 75 and (not tax_issue) and (not phys_doubt)
+    )
 
     sys_rec = str(r.get("system_recommendation", "")).strip()
     if not sys_rec or sys_rec.lower() in ["nan", "none"]:
-        if c_flags > 0 or ov_s < 55:
+        if (not emp_met) or c_flags > 0 or ov_s < 55:
             sys_rec = "do_not_proceed"
-        elif ov_s < 75 or readiness_val != "ready_both" or r.get("tax_ssi_legal_issue") == "yes":
+        elif ready_elig:
+            sys_rec = "ready"
+        elif (not ssi_seen) or ov_s < 75 or readiness_val != "ready_both" or tax_issue or phys_doubt:
             sys_rec = "conditional"
         else:
             sys_rec = "proceed"
+
+    prime = str(r.get("is_prime_candidate", "")).strip()
+    if not prime or prime.lower() in ["nan", "none"]:
+        if sys_rec == "ready":
+            prime = "EVET_ONCELIKLI"
+        elif sys_rec == "proceed":
+            prime = "UYGUN_ADAY"
+        elif sys_rec == "conditional":
+            prime = "KOSULLU_ADAY"
+        else:
+            prime = "UYGUN_DEGIL_VEYA_BEKLEMEDE"
 
     return {
         "score_physical_emp": round(float(sp_e), 1),
@@ -992,6 +1021,31 @@ def get_sutp_value(row: pd.Series, lang: str = "TR") -> str:
     return "-"
 
 
+def fit_text_width(c_obj: canvas.Canvas, text: str, font_name: str, base_size: float, max_width: float, min_size: float = 5.8) -> tuple[str, float]:
+    s = str(text or "")
+    size = float(base_size)
+    while size > min_size and c_obj.stringWidth(s, font_name, size) > max_width:
+        size = round(size - 0.25, 2)
+    if c_obj.stringWidth(s, font_name, size) <= max_width:
+        return s, size
+    ell = "…"
+    while len(s) > 1 and c_obj.stringWidth(s + ell, font_name, size) > max_width:
+        s = s[:-1]
+    return (s.rstrip() + ell), size
+
+
+def draw_fitted_left(c_obj: canvas.Canvas, x: float, y: float, text: str, font_name: str, base_size: float, max_width: float, min_size: float = 5.8):
+    s, sz = fit_text_width(c_obj, text, font_name, base_size, max_width, min_size)
+    c_obj.setFont(font_name, sz)
+    c_obj.drawString(x, y, s)
+
+
+def draw_fitted_center(c_obj: canvas.Canvas, cx: float, y: float, text: str, font_name: str, base_size: float, max_width: float, min_size: float = 5.6):
+    s, sz = fit_text_width(c_obj, text, font_name, base_size, max_width, min_size)
+    c_obj.setFont(font_name, sz)
+    c_obj.drawCentredString(cx, y, s)
+
+
 def draw_single_company_page(
     c: canvas.Canvas,
     row: pd.Series,
@@ -1006,43 +1060,55 @@ def draw_single_company_page(
     margin = 28
     usable_w = w_page - 2 * margin
 
-    c.setFillColorRGB(0.106, 0.212, 0.365)
-    c.rect(margin, h_page - margin - 48, usable_w, 48, fill=1, stroke=0)
+    # --- 1. HEADER BANNER (badge strictly reserved on right; left text auto-fits) ---
+    banner_h = 50
+    c.setFillColorRGB(0.059, 0.125, 0.243)
+    c.rect(margin, h_page - margin - banner_h, usable_w, banner_h, fill=1, stroke=0)
+    c.setFillColorRGB(0.051, 0.580, 0.533)
+    c.rect(margin, h_page - margin - banner_h, usable_w, 2.5, fill=1, stroke=0)
 
+    rec_raw = safe_str(row, "final_recommendation", safe_str(row, "_system_recommendation", "conditional", lang="EN"), lang="EN").lower()
+    if rec_raw == "ready":
+        badge_rgb, badge_txt = (0.051, 0.580, 0.533), ("READY" if is_en else "HAZIR")
+    elif rec_raw == "proceed":
+        badge_rgb, badge_txt = (0.086, 0.639, 0.290), ("ELIGIBLE" if is_en else "UYGUN")
+    elif rec_raw == "do_not_proceed":
+        badge_rgb, badge_txt = (0.863, 0.149, 0.149), ("NOT ELIGIBLE" if is_en else "UYGUN DEĞİL")
+    elif rec_raw == "not_assessed":
+        badge_rgb, badge_txt = (0.392, 0.455, 0.545), ("NOT ASSESSED" if is_en else "DEĞERLENDİRİLMEDİ")
+    else:
+        badge_rgb, badge_txt = (0.851, 0.467, 0.024), ("CONDITIONAL" if is_en else "ŞARTLI UYGUN")
+
+    badge_w = 104
+    badge_h = 26
+    badge_x = w_page - margin - 10 - badge_w
+    badge_y = h_page - margin - 38
+    c.setFillColorRGB(*badge_rgb)
+    c.roundRect(badge_x, badge_y, badge_w, badge_h, 4, fill=1, stroke=0)
+    c.setFillColorRGB(1, 1, 1)
+    draw_fitted_center(c, badge_x + badge_w / 2.0, badge_y + 9.5, badge_txt, font_bold, 8.2, badge_w - 8, min_size=6.2)
+
+    hdr_max_w = (badge_x - 10) - (margin + 10)
     c.setFillColorRGB(0.576, 0.773, 0.992)
-    c.setFont(font_bold, 8)
     header_sub = (
-        "IOM ENTERPRISE DEVELOPMENT FUND (EDF) – FIELD VERIFICATION & TECHNICAL ASSESSMENT SHEET"
+        "IOM ENTERPRISE DEVELOPMENT FUND (EDF) – FIELD VERIFICATION & ASSESSMENT SHEET"
         if is_en
-        else "IOM ENTERPRISE DEVELOPMENT FUND (EDF) – SAHA DOĞRULAMA VE TEKNİK DEĞERLENDİRME FİŞİ"
+        else "IOM ENTERPRISE DEVELOPMENT FUND (EDF) – SAHA DOĞRULAMA VE DEĞERLENDİRME FİŞİ"
     )
-    c.drawString(margin + 10, h_page - margin - 15, header_sub)
+    draw_fitted_left(c, margin + 10, h_page - margin - 16, header_sub, font_bold, 7.6, hdr_max_w, min_size=6.0)
 
     comp_name = safe_str(row, "_comp", safe_str(row, "company_name", "Company Name" if is_en else "Firma Adı", lang=lang), lang=lang)
     app_id = safe_str(row, "_app_id", safe_str(row, "application_id", "-", lang=lang), lang=lang)
     c.setFillColorRGB(1, 1, 1)
-    c.setFont(font_bold, 12)
-    c.drawString(margin + 10, h_page - margin - 33, f"{app_id} | {comp_name[:52]}")
-
-    rec_raw = safe_str(row, "final_recommendation", safe_str(row, "_system_recommendation", "conditional", lang="EN"), lang="EN").lower()
-    if rec_raw == "proceed":
-        badge_rgb, badge_txt = (0.086, 0.639, 0.290), "PROCEED"
-    elif rec_raw == "do_not_proceed":
-        badge_rgb, badge_txt = (0.863, 0.149, 0.149), "DO NOT PROCEED"
-    else:
-        badge_rgb, badge_txt = (0.851, 0.467, 0.024), "CONDITIONAL"
-
-    c.setFillColorRGB(*badge_rgb)
-    c.roundRect(w_page - margin - 118, h_page - margin - 38, 108, 28, 4, fill=1, stroke=0)
-    c.setFillColorRGB(1, 1, 1)
-    c.setFont(font_bold, 8.5)
-    c.drawCentredString(w_page - margin - 64, h_page - margin - 27, badge_txt)
+    draw_fitted_left(c, margin + 10, h_page - margin - 35, f"{app_id} | {comp_name}", font_bold, 11.5, hdr_max_w, min_size=8.0)
 
     y = h_page - margin - 62
 
+    # --- 2. FIRM & EMPLOYMENT SUMMARY BOX (auto-fitted lines, zero overflow) ---
+    info_h = 70
     c.setFillColorRGB(0.945, 0.961, 0.976)
     c.setStrokeColorRGB(0.796, 0.835, 0.882)
-    c.rect(margin, y - 68, usable_w, 68, fill=1, stroke=1)
+    c.rect(margin, y - info_h, usable_w, info_h, fill=1, stroke=1)
 
     prov = safe_str(row, "_prov", safe_str(row, "province", "-", lang=lang), lang=lang)
     dist = safe_str(row, "_dist", safe_str(row, "district", "-", lang=lang), lang=lang)
@@ -1058,32 +1124,34 @@ def draw_single_company_page(
     c2_name = safe_str(row, "contact2_name", "-", lang=lang)
     c2_title = safe_str(row, "contact2_title", "-", lang=lang)
     c2_phone = safe_str(row, "contact2_phone", "-", lang=lang)
-
-    c.setFillColorRGB(0.118, 0.161, 0.231)
-    c.setFont(font_bold, 8.5)
-    if is_en:
-        c.drawString(margin + 8, y - 14, f"Province / District: {prov} / {dist}   |   Team: {team} ({assessor[:22]})   |   Visit: {v_time}   |   GPS: {gps_s}")
-        c.setFont(font_reg, 8)
-        c.drawString(margin + 8, y - 30, f"1st Contact: {c1_name} ({c1_title}) – Tel: {c1_phone}")
-        c.drawString(margin + 8, y - 44, f"2nd Contact: {c2_name} ({c2_title}) – Tel: {c2_phone}")
-    else:
-        c.drawString(margin + 8, y - 14, f"İl / İlçe: {prov} / {dist}   |   Ekip: {team} ({assessor[:24]})   |   Ziyaret: {v_time}   |   GPS: {gps_s}")
-        c.setFont(font_reg, 8)
-        c.drawString(margin + 8, y - 30, f"1. Yetkili: {c1_name} ({c1_title}) – Tel: {c1_phone}")
-        c.drawString(margin + 8, y - 44, f"2. Yetkili: {c2_name} ({c2_title}) – Tel: {c2_phone}")
+    c2_email = safe_str(row, "contact2_email", "", lang=lang)
 
     w_tot = safe_str(row, "workers_total", "-", lang=lang)
     w_ssi = safe_str(row, "ssi_workers", "-", lang=lang)
     w_new = safe_str(row, "committed_new_hires", "-", lang=lang)
     w_sutp = get_sutp_value(row, lang=lang)
-    c.setFont(font_bold, 8)
+
+    box_inner_w = usable_w - 16
+    c.setFillColorRGB(0.118, 0.161, 0.231)
     if is_en:
-        c.drawString(margin + 8, y - 59, f"Existing Staff: {w_tot}   |   SSI Registered: {w_ssi}   |   New Hiring Commitment: +{w_new} Persons (Temporary Protection / SuTP Target: {w_sutp})")
+        line1 = f"Province / District: {prov} / {dist}  |  Team: {team} ({assessor})  |  Visit: {v_time}  |  GPS: {gps_s}"
+        line2 = f"1st Contact: {c1_name} ({c1_title}) – Tel: {c1_phone}"
+        line3 = f"2nd Contact: {c2_name} ({c2_title}) – Tel: {c2_phone}" + (f"  |  Email: {c2_email}" if c2_email and c2_email != "-" else "")
+        line4 = f"Existing Staff: {w_tot}  |  SSI Registered: {w_ssi}  |  New Hiring Commitment: +{w_new} (Temporary Protection / SuTP Target: {w_sutp})"
     else:
-        c.drawString(margin + 8, y - 59, f"Mevcut Çalışan: {w_tot}   |   SGK Kayıtlı: {w_ssi}   |   Yeni İstihdam Taahhüdü: +{w_new} Kişi (Geçici Koruma / SuTP Hedefi: {w_sutp})")
+        line1 = f"İl / İlçe: {prov} / {dist}  |  Ekip: {team} ({assessor})  |  Ziyaret: {v_time}  |  GPS: {gps_s}"
+        line2 = f"1. Yetkili: {c1_name} ({c1_title}) – Tel: {c1_phone}"
+        line3 = f"2. Yetkili: {c2_name} ({c2_title}) – Tel: {c2_phone}" + (f"  |  E-posta: {c2_email}" if c2_email and c2_email != "-" else "")
+        line4 = f"Mevcut Çalışan: {w_tot}  |  SGK Kayıtlı: {w_ssi}  |  Yeni İstihdam Taahhüdü: +{w_new} Kişi (Geçici Koruma / SuTP Hedefi: {w_sutp})"
 
-    y -= 80
+    draw_fitted_left(c, margin + 8, y - 15, line1, font_bold, 7.8, box_inner_w, min_size=6.2)
+    draw_fitted_left(c, margin + 8, y - 31, line2, font_reg, 7.8, box_inner_w, min_size=6.2)
+    draw_fitted_left(c, margin + 8, y - 46, line3, font_reg, 7.8, box_inner_w, min_size=6.2)
+    draw_fitted_left(c, margin + 8, y - 61, line4, font_bold, 7.8, box_inner_w, min_size=6.2)
 
+    y -= (info_h + 12)
+
+    # --- 3. FOUR SCORE CARDS (30% / 40% / 30%, STRICTLY FITTED INSIDE EACH CARD) ---
     sp_e = float(row.get("_score_physical_emp", 0) or 0)
     si_r = float(row.get("_score_investment_readiness", 0) or 0)
     sf_o = float(row.get("_score_financial_ohs", 0) or 0)
@@ -1093,16 +1161,16 @@ def draw_single_company_page(
     box_w = (usable_w - 18) / 4.0
     if is_en:
         score_cards = [
-            ("PHYSICAL & EMPLOYMENT (35%)", f"{sp_e} / 100", (0.922, 0.953, 0.980)),
+            ("PHYSICAL & EMPLOYMENT (30%)", f"{sp_e} / 100", (0.922, 0.953, 0.980)),
             ("INVESTMENT & READINESS (40%)", f"{si_r} / 100", (0.922, 0.953, 0.980)),
-            ("FINANCIAL & OHS COMPLIANCE (25%)", f"{sf_o} / 100", (0.922, 0.953, 0.980)),
-            ("OVERALL SCORE / CRITICAL RISK", f"{ov_s} / 100  (Risk: {c_flg})", (0.902, 0.957, 0.918) if c_flg == 0 and ov_s >= 75 else (0.996, 0.949, 0.949)),
+            ("FINANCIAL & OHS (30%)", f"{sf_o} / 100", (0.922, 0.953, 0.980)),
+            ("OVERALL SCORE / RISK", f"{ov_s} / 100  (Risk: {c_flg})", (0.902, 0.957, 0.918) if c_flg == 0 and ov_s >= 75 else (0.996, 0.949, 0.949)),
         ]
     else:
         score_cards = [
-            ("FİZİKSEL & İSTİHDAM (%35)", f"{sp_e} / 100", (0.922, 0.953, 0.980)),
+            ("FİZİKSEL & İSTİHDAM (%30)", f"{sp_e} / 100", (0.922, 0.953, 0.980)),
             ("YATIRIM & HAZIRLIK (%40)", f"{si_r} / 100", (0.922, 0.953, 0.980)),
-            ("MALİ & İSG UYUMU (%25)", f"{sf_o} / 100", (0.922, 0.953, 0.980)),
+            ("MALİ & İSG UYUMU (%30)", f"{sf_o} / 100", (0.922, 0.953, 0.980)),
             ("GENEL PUAN / KRİTİK RİSK", f"{ov_s} / 100  (Risk: {c_flg})", (0.902, 0.957, 0.918) if c_flg == 0 and ov_s >= 75 else (0.996, 0.949, 0.949)),
         ]
     for idx, (s_lbl, s_val, bg_rgb) in enumerate(score_cards):
@@ -1111,14 +1179,13 @@ def draw_single_company_page(
         c.setStrokeColorRGB(0.796, 0.835, 0.882)
         c.rect(bx, y - 40, box_w, 40, fill=1, stroke=1)
         c.setFillColorRGB(0.278, 0.333, 0.412)
-        c.setFont(font_bold, 6.8 if is_en else 7)
-        c.drawCentredString(bx + box_w / 2, y - 14, s_lbl)
+        draw_fitted_center(c, bx + box_w / 2.0, y - 14, s_lbl, font_bold, 6.6, box_w - 8, min_size=5.4)
         c.setFillColorRGB(0.106, 0.212, 0.365)
-        c.setFont(font_bold, 10.5)
-        c.drawCentredString(bx + box_w / 2, y - 31, s_val)
+        draw_fitted_center(c, bx + box_w / 2.0, y - 31, s_val, font_bold, 10.0, box_w - 8, min_size=7.5)
 
     y -= 52
 
+    # --- 4. READINESS BANNER ---
     r_code = str(row.get("readiness_emp_machinery") or "-").strip()
     r_text = READINESS_LABELS[lang].get(r_code, safe_str(row, "readiness_emp_machinery", "-", lang=lang))
     g_code = str(row.get("readiness_gap_type") or "").strip()
@@ -1129,25 +1196,23 @@ def draw_single_company_page(
     c.setStrokeColorRGB(0.961, 0.620, 0.043)
     c.rect(margin, y - 44, usable_w, 44, fill=1, stroke=1)
     c.setFillColorRGB(0.573, 0.251, 0.055)
-    c.setFont(font_bold, 8.5)
     if is_en:
-        c.drawString(margin + 8, y - 14, f"Formal Employment & Machinery Readiness: {r_text}")
-        c.setFillColorRGB(0.118, 0.161, 0.231)
-        c.setFont(font_reg, 8)
+        r_hdr = f"Formal Employment & Machinery Readiness: {r_text}"
         gap_line = f"Bottleneck / Gap Area: {g_text}" if (g_text and g_text != "-") else "Bottleneck / Gap Area: None – Ready for immediate implementation"
         if act_note and act_note != "-":
-            gap_line += f" | Note: {act_note[:75]}"
+            gap_line += f" | Note: {act_note}"
     else:
-        c.drawString(margin + 8, y - 14, f"Düzenli İstihdam & Makine Alımı Hazırlığı: {r_text}")
-        c.setFillColorRGB(0.118, 0.161, 0.231)
-        c.setFont(font_reg, 8)
+        r_hdr = f"Düzenli İstihdam & Makine Alımı Hazırlığı: {r_text}"
         gap_line = f"Darboğaz / Eksik Alanı: {g_text}" if (g_text and g_text != "-") else "Darboğaz / Eksik Alanı: Yok – Doğrudan uygulamaya hazır"
         if act_note and act_note != "-":
-            gap_line += f" | Not: {act_note[:75]}"
-    c.drawString(margin + 8, y - 31, gap_line)
+            gap_line += f" | Not: {act_note}"
+    draw_fitted_left(c, margin + 8, y - 15, r_hdr, font_bold, 8.2, box_inner_w, min_size=6.5)
+    c.setFillColorRGB(0.118, 0.161, 0.231)
+    draw_fitted_left(c, margin + 8, y - 31, gap_line, font_reg, 7.8, box_inner_w, min_size=6.2)
 
     y -= 56
 
+    # --- 5. TECHNICAL, OPERATIONAL & COMPLIANCE TABLE (ZERO COLLISION GUARANTEED) ---
     c.setFillColorRGB(0.106, 0.212, 0.365)
     c.setFont(font_bold, 9)
     c.drawString(margin, y - 10, "TECHNICAL, OPERATIONAL AND COMPLIANCE INDICATORS" if is_en else "TEKNİK, OPERASYONEL VE UYUM GÖSTERGELERİ")
@@ -1155,28 +1220,28 @@ def draw_single_company_page(
 
     if is_en:
         kv_pairs = [
-            ("Physical Presence / Signage-NACE", f"{safe_str(row,'physical_presence',lang='EN')} / {safe_str(row,'signage_address_match',lang='EN')}"),
-            ("Operational Status / Activity Observed", f"{safe_str(row,'operational_status',lang='EN')} / {safe_str(row,'activity_observed',lang='EN')}"),
-            ("SSI Match / Informal Indicator", f"{safe_str(row,'ssi_observation_match',lang='EN')} / {safe_str(row,'informal_indicator',lang='EN')}"),
-            ("HR-Payroll Readiness / Retention Cap.", f"{safe_str(row,'hr_payroll_readiness',lang='EN')} / {safe_str(row,'workload_retention_capacity',lang='EN')}"),
+            ("Physical Presence / Signage", f"{safe_str(row,'physical_presence',lang='EN')} / {safe_str(row,'signage_address_match',lang='EN')}"),
+            ("Operational / Activity Obs.", f"{safe_str(row,'operational_status',lang='EN')} / {safe_str(row,'activity_observed',lang='EN')}"),
+            ("SSI Match / Informal Ind.", f"{safe_str(row,'ssi_observation_match',lang='EN')} / {safe_str(row,'informal_indicator',lang='EN')}"),
+            ("HR-Payroll / Retention Cap.", f"{safe_str(row,'hr_payroll_readiness',lang='EN')} / {safe_str(row,'workload_retention_capacity',lang='EN')}"),
             ("Investment Plan / Activity Fit", f"{safe_str(row,'investment_plan_status',lang='EN')} / {safe_str(row,'investment_activity_fit',lang='EN')}"),
             ("Space-Utilities / Co-Financing", f"{safe_str(row,'space_and_utilities_adequacy',lang='EN')} / {safe_str(row,'cofinancing_readiness',lang='EN')}"),
-            ("Market Demand / Financial / Tax-SSI", f"{safe_str(row,'post_investment_demand',lang='EN')} / {safe_str(row,'financial_health',lang='EN')} / Issue: {safe_str(row,'tax_ssi_legal_issue',lang='EN')}"),
-            ("OHS Standards / Acute Risk / Safeguarding", f"{safe_str(row,'ohs_standards_ok',lang='EN')} / Acute: {safe_str(row,'acute_ohs_risk',lang='EN')} / Flag: {safe_str(row,'safeguarding_fraud_flag',lang='EN')}"),
+            ("Demand / Finance / Tax-SSI", f"{safe_str(row,'post_investment_demand',lang='EN')} / {safe_str(row,'financial_health',lang='EN')} / Issue: {safe_str(row,'tax_ssi_legal_issue',lang='EN')}"),
+            ("OHS / Acute Risk / Safeg.", f"{safe_str(row,'ohs_standards_ok',lang='EN')} / Acute: {safe_str(row,'acute_ohs_risk',lang='EN')} / Flag: {safe_str(row,'safeguarding_fraud_flag',lang='EN')}"),
         ]
     else:
         kv_pairs = [
-            ("Fiziksel Varlık / Tabela-NACE", f"{safe_str(row,'physical_presence')} / {safe_str(row,'signage_address_match')}"),
-            ("Faaliyet Durumu / Üretim Gözlemi", f"{safe_str(row,'operational_status')} / {safe_str(row,'activity_observed')}"),
-            ("SGK Uyumu / Kayıt Dışı Gösterge", f"{safe_str(row,'ssi_observation_match')} / {safe_str(row,'informal_indicator')}"),
-            ("İK-Bordro Düzeni / Tutma Kapasitesi", f"{safe_str(row,'hr_payroll_readiness')} / {safe_str(row,'workload_retention_capacity')}"),
-            ("Yatırım Planı / Makine-Süreç Uyumu", f"{safe_str(row,'investment_plan_status')} / {safe_str(row,'investment_activity_fit')}"),
-            ("Alan-Elektrik Altyapısı / Eş Finansman", f"{safe_str(row,'space_and_utilities_adequacy')} / {safe_str(row,'cofinancing_readiness')}"),
-            ("Pazar Talebi / Mali Sağlık / Vergi-SGK", f"{safe_str(row,'post_investment_demand')} / {safe_str(row,'financial_health')} / Sorun: {safe_str(row,'tax_ssi_legal_issue')}"),
-            ("İSG Standartları / Acil Risk / Koruma", f"{safe_str(row,'ohs_standards_ok')} / Acil: {safe_str(row,'acute_ohs_risk')} / Fraud-Koruma: {safe_str(row,'safeguarding_fraud_flag')}"),
+            ("Fiziksel Varlık / Tabela", f"{safe_str(row,'physical_presence')} / {safe_str(row,'signage_address_match')}"),
+            ("Faaliyet / Üretim Gözlemi", f"{safe_str(row,'operational_status')} / {safe_str(row,'activity_observed')}"),
+            ("SGK Uyumu / Kayıt Dışı", f"{safe_str(row,'ssi_observation_match')} / {safe_str(row,'informal_indicator')}"),
+            ("İK-Bordro / Tutma Kap.", f"{safe_str(row,'hr_payroll_readiness')} / {safe_str(row,'workload_retention_capacity')}"),
+            ("Yatırım Planı / Süreç Uyumu", f"{safe_str(row,'investment_plan_status')} / {safe_str(row,'investment_activity_fit')}"),
+            ("Alan-Altyapı / Eş Finansman", f"{safe_str(row,'space_and_utilities_adequacy')} / {safe_str(row,'cofinancing_readiness')}"),
+            ("Talep / Mali / Vergi-SGK", f"{safe_str(row,'post_investment_demand')} / {safe_str(row,'financial_health')} / Sorun: {safe_str(row,'tax_ssi_legal_issue')}"),
+            ("İSG / Acil Risk / Koruma", f"{safe_str(row,'ohs_standards_ok')} / Acil: {safe_str(row,'acute_ohs_risk')} / Bayrak: {safe_str(row,'safeguarding_fraud_flag')}"),
         ]
 
-    row_h = 17
+    row_h = 18
     col_w_half = usable_w / 2.0
     for i, (k_lbl, v_lbl) in enumerate(kv_pairs):
         col_i, row_i = i % 2, i // 2
@@ -1185,17 +1250,31 @@ def draw_single_company_page(
         c.setFillColorRGB(0.973, 0.980, 0.988) if row_i % 2 == 0 else c.setFillColorRGB(1, 1, 1)
         c.setStrokeColorRGB(0.820, 0.855, 0.898)
         c.rect(rx, ry, col_w_half, row_h, fill=1, stroke=1)
+
+        k_str = f"{k_lbl}:"
+        v_str = str(v_lbl)
+        cell_inner = col_w_half - 10
+        min_gap = 8.0
+        sz = 7.2
+        while sz > 5.8 and (c.stringWidth(k_str, font_bold, sz) + min_gap + c.stringWidth(v_str, font_reg, sz)) > cell_inner:
+            sz = round(sz - 0.2, 2)
+
+        k_w = c.stringWidth(k_str, font_bold, sz)
+        avail_v_w = max(40.0, cell_inner - k_w - min_gap)
+        v_fit, _ = fit_text_width(c, v_str, font_reg, sz, avail_v_w, min_size=sz)
+
         c.setFillColorRGB(0.118, 0.161, 0.231)
-        c.setFont(font_bold, 7.3)
-        c.drawString(rx + 5, ry + 5, f"{k_lbl}:")
-        c.setFont(font_reg, 7.3)
-        c.drawRightString(rx + col_w_half - 5, ry + 5, str(v_lbl)[:32])
+        c.setFont(font_bold, sz)
+        c.drawString(rx + 5, ry + 5.5, k_str)
+        c.setFont(font_reg, sz)
+        c.drawRightString(rx + col_w_half - 5, ry + 5.5, v_fit)
 
     y -= (4 * row_h + 12)
 
+    # --- 6. ASSESSOR COMMENTARY BOX ---
     c.setFillColorRGB(0.106, 0.212, 0.365)
     c.setFont(font_bold, 9)
-    c.drawString(margin, y - 10, "ASSESSOR EVALUATION COMMENTARY & DECISION RATIONALE" if is_en else "ASSESSOR DEĞERLENDİRME YORUMU VE KARAR GEREKÇESİ")
+    c.drawString(margin, y - 10, "ASSESSOR EVALUATION COMMENTARY & DECISION RATIONALE" if is_en else "DEĞERLENDİRME YORUMU VE KARAR GEREKÇESİ")
     y -= 15
 
     default_reason = (
@@ -1216,13 +1295,14 @@ def draw_single_company_page(
     c.setStrokeColorRGB(0.796, 0.835, 0.882)
     c.rect(margin, y - 54, usable_w, 54, fill=1, stroke=1)
     c.setFillColorRGB(0.118, 0.161, 0.231)
-    c.setFont(font_reg, 8)
-    wrapped = wrap_text_lines(c, full_comment, font_reg, 8, usable_w - 16)[:4]
+    c.setFont(font_reg, 7.8)
+    wrapped = wrap_text_lines(c, full_comment, font_reg, 7.8, usable_w - 16)[:4]
     for li, line_s in enumerate(wrapped):
         c.drawString(margin + 8, y - 13 - li * 11.5, line_s)
 
     y -= 66
 
+    # --- 7. PHOTOGRAPHIC EVIDENCE ---
     c.setFillColorRGB(0.106, 0.212, 0.365)
     c.setFont(font_bold, 9)
     c.drawString(margin, y - 10, "FIELD VERIFICATION PHOTOGRAPHIC EVIDENCE" if is_en else "SAHA DOĞRULAMA KANIT GÖRSELLERİ")
@@ -1255,20 +1335,23 @@ def draw_single_company_page(
         c.setFillColorRGB(0.945, 0.961, 0.976)
         c.rect(px, py, img_box_w, 15, fill=1, stroke=0)
         c.setFillColorRGB(0.118, 0.161, 0.231)
-        c.setFont(font_bold, 7)
-        c.drawCentredString(px + img_box_w / 2.0, py + 4.5, p_title[:34])
+        draw_fitted_center(c, px + img_box_w / 2.0, py + 4.5, p_title, font_bold, 6.8, img_box_w - 6, min_size=5.5)
 
+    # --- 8. FOOTER (ZERO COLLISION) ---
     c.setFillColorRGB(0.392, 0.455, 0.545)
-    c.setFont(font_reg, 7)
     raw_prime = safe_str(row, "_is_prime_candidate", "-", lang=lang)
     disp_prime = PRIME_CLASS_EN.get(raw_prime, raw_prime) if is_en else raw_prime
     if is_en:
-        c.drawString(margin, margin - 12, f"ALPS Consultancy – IOM EDF Field Verification Report (Ref: RFP 30000032247) | Generated: {datetime.datetime.now().strftime('%d.%m.%Y %H:%M')}")
-        c.drawRightString(w_page - margin, margin - 12, f"Candidate Class: {disp_prime} | Final Grant Decision: IOM")
+        f_left = f"ALPS Consultancy – IOM EDF Field Verification (RFP 30000032247) | {datetime.datetime.now().strftime('%d.%m.%Y %H:%M')}"
+        f_right = f"Class: {disp_prime} | Final Decision: IOM"
     else:
-        c.drawString(margin, margin - 12, f"ALPS Danışmanlık – IOM EDF Saha Doğrulama Raporu (Ref: RFP 30000032247) | Oluşturulma: {datetime.datetime.now().strftime('%d.%m.%Y %H:%M')}")
-        c.drawRightString(w_page - margin, margin - 12, f"Aday Sınıfı: {disp_prime} | Nihai Karar Yetkisi: IOM")
+        f_left = f"ALPS Danışmanlık – IOM EDF Saha Doğrulama (RFP 30000032247) | {datetime.datetime.now().strftime('%d.%m.%Y %H:%M')}"
+        f_right = f"Sınıf: {disp_prime} | Nihai Karar: IOM"
 
+    draw_fitted_left(c, margin, margin - 12, f_left, font_reg, 6.8, usable_w * 0.58, min_size=5.6)
+    fr_s, fr_sz = fit_text_width(c, f_right, font_reg, 6.8, usable_w * 0.38, min_size=5.6)
+    c.setFont(font_reg, fr_sz)
+    c.drawRightString(w_page - margin, margin - 12, fr_s)
 
 def build_companies_pdf(df_rows: pd.DataFrame, media_store: dict[str, bytes], kobo_token: str = "", lang: str = "TR") -> bytes:
     f_reg, f_bold = register_tr_fonts()
@@ -1427,8 +1510,8 @@ def build_weekly_report_docx(
             [
                 ["Completed Field Verifications", str(wk_done), f"{cum_done} / {tot_plan}", f"Completion rate: %{(cum_done / max(tot_plan, 1) * 100):.1f}"],
                 ["Priority Ready Firms (Employment + Machinery)", str(wk_ready), str(cum_ready), "Meets >=2 new hires & >=1 SuTP condition"],
-                ["Average Technical Readiness Score", "-", f"{avg_sc} / 100", "Weighted rubric (35% / 40% / 25%)"],
-                ["Critical Risk / Escalation Flags", str(wk_crit), str(cum_crit), "Reported immediately via IOM escalation channel"],
+                ["Average Technical Readiness Score", "-", f"{avg_sc} / 100", "Weighted rubric (30% / 40% / 30%)"],
+                ["Critical Risk / Escalation Flags", str(wk_crit), str(cum_crit), "Reported to IOM within 24 hours (urgent safeguarding immediately)"],
                 ["Duplicate Applicant ID Checks", "-", str(cum_dup), "Deduplicated across E1–E8 teams"],
             ],
             [2.4, 1.0, 1.1, 2.1],
@@ -1439,8 +1522,8 @@ def build_weekly_report_docx(
             [
                 ["Tamamlanan Saha Doğrulaması", str(wk_done), f"{cum_done} / {tot_plan}", f"Genel gerçekleşme oranı: %{(cum_done / max(tot_plan, 1) * 100):.1f}"],
                 ["Öncelikli Hazır Firma (İstihdam + Makine)", str(wk_ready), str(cum_ready), "En az 2 yeni istihdam + 1 SuTP koşulunu sağlar"],
-                ["Ortalama Teknik Hazırlık Puanı", "-", f"{avg_sc} / 100", "Ağırlıklı puanlama (%35 / %40 / %25)"],
-                ["Kritik Risk / Eskalasyon Bayrağı", str(wk_crit), str(cum_crit), "Rutin rapor beklenmeden IOM kanalına bildirilir"],
+                ["Ortalama Teknik Hazırlık Puanı", "-", f"{avg_sc} / 100", "Ağırlıklı puanlama (%30 / %40 / %30)"],
+                ["Kritik Risk / Eskalasyon Bayrağı", str(wk_crit), str(cum_crit), "En geç 24 saat içinde IOM kanalına bildirilir (acil koruma derhal)"],
                 ["Mükerrer Başvuru (Applicant ID) Kontrolü", "-", str(cum_dup), "E1–E8 ekipleri arasında tekilleştirildi"],
             ],
             [2.4, 1.0, 1.1, 2.1],
