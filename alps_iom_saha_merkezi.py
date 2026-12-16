@@ -9,6 +9,12 @@ import pandas as pd
 import pydeck as pdk
 import requests
 import streamlit as st
+from docx import Document
+from docx.enum.table import WD_TABLE_ALIGNMENT
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import parse_xml
+from docx.oxml.ns import nsdecls
+from docx.shared import Inches, Pt, RGBColor
 from PIL import Image, ImageDraw
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import ImageReader
@@ -50,7 +56,7 @@ def check_login() -> bool:
                     background:#0F172A;border:1px solid #334155;color:#F8FAFC;">
             <h3 style="margin:0 0 6px 0;color:#93C5FD;">🔐 ALPS – IOM EDF Yönetim Merkezi</h3>
             <p style="margin:0;font-size:13px;color:#CBD5E1;">
-                Saha doğrulama verilerine, harita takibine ve firma PDF raporlarına erişmek için giriş yapın.
+                Saha doğrulama verilerine, harita takibine ve firma PDF/Word raporlarına erişmek için giriş yapın.
             </p>
         </div>
         """,
@@ -89,7 +95,7 @@ hdr_c1, hdr_c2 = st.columns([5, 1])
 with hdr_c1:
     st.title("🛰️ ALPS – IOM EDF Yönetici Kontrol, Canlı Saha, Rota ve Firma Raporlama Merkezi")
     st.caption(
-        "Canlı ekip takibi, sönen renkli harita, plan-gerçekleşen sapma/gecikme alarmları, Kobo puan cetveli analizi ve her firma için fotoğraflı tek sayfalık PDF değerlendirme raporu."
+        "Canlı ekip takibi, sönen renkli harita, plan-gerçekleşen sapma/gecikme alarmları, Kobo puan cetveli analizi, TR/EN firma PDF fişleri ve haftalık faaliyet raporu şablonu."
     )
 with hdr_c2:
     st.write("")
@@ -125,19 +131,20 @@ DEFAULT_PROVINCE_DISTRICTS: dict[str, list[str]] = {
 }
 
 DEFAULT_CITY_COUNTS: dict[str, int] = {
-    "Adana": 84, "Adıyaman": 67, "Ankara": 17, "Bursa": 50, "Gaziantep": 82,
-    "Hatay": 28, "İstanbul": 124, "İzmir": 17, "Kahramanmaraş": 45, "Kayseri": 165,
-    "Kilis": 7, "Konya": 48, "Malatya": 15, "Mersin": 46, "Şanlıurfa": 15,
+    "Adana": 83, "Adıyaman": 66, "Ankara": 17, "Bursa": 49, "Gaziantep": 81,
+    "Hatay": 28, "İstanbul": 123, "İzmir": 17, "Kahramanmaraş": 44, "Kayseri": 163,
+    "Kilis": 7, "Konya": 47, "Malatya": 15, "Mersin": 45, "Şanlıurfa": 15,
 }
 
 DEFAULT_TEAMS_LIST = [
-    {"Ekip": "E1", "Sorumlu": "Mücahit İlkdoğan ve Gizem İlkdoğan", "Rota_Iller": "Adıyaman, Gaziantep, Kilis, Şanlıurfa", "Destek_Firma": 0, "Aktif": True},
+    {"Ekip": "E1", "Sorumlu": "Mücahit İlkdoğan ve Gizem İlkdoğan", "Rota_Iller": "Adıyaman, Şanlıurfa, Kilis, Gaziantep", "Destek_Firma": 0, "Aktif": True},
     {"Ekip": "E2", "Sorumlu": "İbrahim Çakmak", "Rota_Iller": "İstanbul", "Destek_Firma": 0, "Aktif": True},
     {"Ekip": "E3", "Sorumlu": "Fuat Ünalmış", "Rota_Iller": "Adana, Mersin", "Destek_Firma": 0, "Aktif": True},
-    {"Ekip": "E4", "Sorumlu": "Salih Levent Aksoydan", "Rota_Iller": "İzmir, Bursa", "Destek_Firma": 0, "Aktif": True},
-    {"Ekip": "E5", "Sorumlu": "Yasin Bayraktar", "Rota_Iller": "Malatya, Kahramanmaraş, Hatay", "Destek_Firma": 18, "Aktif": True},
+    {"Ekip": "E4", "Sorumlu": "Salih Levent Aksoydan", "Rota_Iller": "Bursa, İzmir", "Destek_Firma": 0, "Aktif": True},
+    {"Ekip": "E5", "Sorumlu": "Yasin Bayraktar", "Rota_Iller": "Hatay, Kahramanmaraş, Malatya", "Destek_Firma": 0, "Aktif": True},
     {"Ekip": "E6", "Sorumlu": "Selahattin Demircan", "Rota_Iller": "Kayseri", "Destek_Firma": 0, "Aktif": True},
-    {"Ekip": "E7", "Sorumlu": "İlkay Özenç", "Rota_Iller": "Ankara, Konya", "Destek_Firma": 21, "Aktif": True},
+    {"Ekip": "E7", "Sorumlu": "İlkay Özenç", "Rota_Iller": "Konya, Ankara", "Destek_Firma": 0, "Aktif": True},
+    {"Ekip": "E8", "Sorumlu": "Gaziantep Destek Ekibi", "Rota_Iller": "Gaziantep", "Destek_Firma": 36, "Aktif": True},
 ]
 
 TEAM_COLORS_RGBA: dict[str, list[int]] = {
@@ -148,29 +155,48 @@ TEAM_COLORS_RGBA: dict[str, list[int]] = {
     "E5": [168, 85, 247, 255],
     "E6": [20, 184, 166, 255],
     "E7": [236, 72, 153, 255],
+    "E8": [234, 88, 12, 255],
 }
 
 TEAM_COLORS_HEX: dict[str, str] = {
     "E1": "#EF4444", "E2": "#3B82F6", "E3": "#10B981", "E4": "#F59E0B",
-    "E5": "#A855F7", "E6": "#14B8A6", "E7": "#EC4899",
+    "E5": "#A855F7", "E6": "#14B8A6", "E7": "#EC4899", "E8": "#EA580C",
 }
 
 FALLBACK_PALETTE = [[99, 102, 241, 255], [132, 204, 22, 255], [249, 115, 22, 255], [6, 182, 212, 255]]
 
 READINESS_LABELS = {
-    "ready_both": "Tam Hazır (Düzenli İstihdam + Makine Alımı)",
-    "ready_with_minor_prep": "Büyük Ölçüde Hazır (Küçük Altyapı/İK Tamamlaması Gerekli)",
-    "ready_machinery_only": "Yalnızca Makine Alımına Hazır",
-    "ready_employment_only": "Yalnızca Düzenli İstihdama Hazır",
-    "not_ready": "Hazır Değil",
+    "TR": {
+        "ready_both": "Tam Hazır (Düzenli İstihdam + Makine Alımı)",
+        "ready_with_minor_prep": "Büyük Ölçüde Hazır (Küçük Altyapı/İK Tamamlaması Gerekli)",
+        "ready_machinery_only": "Yalnızca Makine Alımına Hazır",
+        "ready_employment_only": "Yalnızca Düzenli İstihdama Hazır",
+        "not_ready": "Hazır Değil",
+    },
+    "EN": {
+        "ready_both": "Fully Ready (Formal Employment + Machinery Procurement)",
+        "ready_with_minor_prep": "Mostly Ready (Minor Utility/HR Prep Needed)",
+        "ready_machinery_only": "Ready for Machinery Procurement Only",
+        "ready_employment_only": "Ready for Formal Employment Only",
+        "not_ready": "Not Ready",
+    },
 }
 
 GAP_LABELS = {
-    "space_utility": "Fiziki alan / elektrik / havalandırma altyapısı eksik",
-    "hr_ssi_payroll": "İK / SGK / bordro / sözleşme düzeni zayıf",
-    "cofinancing_cashflow": "Eş finansman / nakit akışı / kurulum bütçesi yetersiz",
-    "recruitment_pool": "Nitelikli aday havuzu / işe alım planı belirsiz",
-    "equipment_mismatch": "Talep edilen makine mevcut üretim süreciyle uyumsuz",
+    "TR": {
+        "space_utility": "Fiziki alan / elektrik / havalandırma altyapısı eksik",
+        "hr_ssi_payroll": "İK / SGK / bordro / sözleşme düzeni zayıf",
+        "cofinancing_cashflow": "Eş finansman / nakit akışı / kurulum bütçesi yetersiz",
+        "recruitment_pool": "Nitelikli aday havuzu / işe alım planı belirsiz",
+        "equipment_mismatch": "Talep edilen makine mevcut üretim süreciyle uyumsuz",
+    },
+    "EN": {
+        "space_utility": "Physical space / electrical / ventilation infrastructure gap",
+        "hr_ssi_payroll": "Weak HR / SSI / payroll / contract administration",
+        "cofinancing_cashflow": "Insufficient co-financing / cash flow / setup budget",
+        "recruitment_pool": "Unclear qualified candidate pool / recruitment plan",
+        "equipment_mismatch": "Requested machinery misaligned with current production",
+    },
 }
 
 VALUE_TR_MAP = {
@@ -182,6 +208,23 @@ VALUE_TR_MAP = {
     "strong": "Güçlü", "reasonable": "Makul", "unsupported": "Yetersiz",
     "limited": "Sınırlı", "insufficient": "Yetersiz",
     "proceed": "PROCEED", "conditional": "CONDITIONAL", "do_not_proceed": "DO NOT PROCEED",
+}
+
+VALUE_EN_MAP = {
+    "yes": "Yes", "no": "No", "partial": "Partial", "na": "N/A",
+    "full": "Fully Operational", "seasonal": "Seasonal", "temporarily_closed": "Temporarily Closed", "dormant": "Dormant",
+    "adequate": "Adequate", "partially_adequate": "Partially Adequate", "inadequate": "Inadequate",
+    "good": "Good", "mixed": "Mixed", "poor": "Poor",
+    "valid": "Valid", "invalid": "Invalid",
+    "strong": "Strong", "reasonable": "Reasonable", "unsupported": "Unsupported",
+    "limited": "Limited", "insufficient": "Insufficient",
+    "proceed": "PROCEED", "conditional": "CONDITIONAL", "do_not_proceed": "DO NOT PROCEED",
+}
+
+PRIME_CLASS_EN = {
+    "EVET_ONCELIKLI": "YES_PRIORITY_READY",
+    "KOSULLU_ADAY": "CONDITIONAL_CANDIDATE",
+    "UYGUN_DEGIL_VEYA_BEKLEMEDE": "NOT_ELIGIBLE_OR_PENDING",
 }
 
 
@@ -222,7 +265,7 @@ def normalize_kobo_columns(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
-def safe_str(row: pd.Series, col_name: str, default: str = "-") -> str:
+def safe_str(row: pd.Series, col_name: str, default: str = "-", lang: str = "TR") -> str:
     if not col_name or col_name not in row.index:
         return default
     val = row[col_name]
@@ -231,7 +274,8 @@ def safe_str(row: pd.Series, col_name: str, default: str = "-") -> str:
     s = str(val).strip()
     if not s or s.lower() in {"nan", "none", "null"}:
         return default
-    return VALUE_TR_MAP.get(s.lower(), s)
+    vmap = VALUE_EN_MAP if lang == "EN" else VALUE_TR_MAP
+    return vmap.get(s.lower(), s)
 
 
 def parse_geopoint(val) -> tuple[float | None, float | None]:
@@ -524,7 +568,7 @@ def fetch_kobo_submissions(base_url: str, asset_uid: str, api_token: str, fmt: s
 def generate_demo_kobo() -> pd.DataFrame:
     now = datetime.datetime.now()
     sample = [
-        ("E1", "Mücahit İlkdoğan", "Adıyaman", "Merkez", "EDF-2026-0101", "Fırat Tekstil ve Konfeksiyon A.Ş.", "completed", "Ahmet Yılmaz", "Genel Müdür", "0532 111 22 33", "Ayşe Kaya", "İK Müdürü", "0532 444 55 66", "ik@firattekstil.example", "yes", "yes", "full", "yes", 42, 40, 42, "yes", "no", 12, 6, "yes", "yes", "strong", "valid", "yes", "good", "adequate", "yes", "yes", "ready_both", "", "", "increase", "strong", "adequate", "no", "yes", "yes", "no", "accessible", "yes", "no", "", "proceed", "Mevcut 42 SGK'lı çalışan, tam aktif üretim hattı, 380V altyapı hazır ve 12 yeni formal istihdam için yeterli sipariş hacmi doğrulandı.", 37.7648, 38.2786, -22),
+        ("E1", "Mücahit İlkdoğan", "Adıyaman", "Merkez", "EDF-2026-0101", "Fırat Tekstil ve Konfeksiyon A.Ş.", "completed", "Ahmet Yılmaz", "Genel Müdür", "0532 111 22 33", "Ayşe Kaya", "İK Müdürü", "0532 444 55 66", "ik@firattekstil.example", "yes", "yes", "full", "yes", 42, 40, 42, "yes", "no", 12, 6, "yes", "yes", "strong", "valid", "yes", "good", "adequate", "yes", "yes", "ready_both", "", "", "increase", "strong", "adequate", "no", "yes", "yes", "no", "accessible", "yes", "no", "", "proceed", "Mevcut 42 SGK'lı çalışan, tam aktif üretim hattı, 380V altyapı hazır ve 12 yeni formal istihdam ile 6 geçici koruma (SuTP) istihdamı için yeterli sipariş hacmi doğrulandı.", 37.7648, 38.2786, -22),
         ("E1", "Gizem İlkdoğan", "Adıyaman", "Kahta", "EDF-2026-0102", "Kahta Gıda ve Paketleme San. Ltd.", "completed", "Mehmet Demir", "Şirket Ortağı", "0533 222 33 44", "Fatma Öz", "Muhasebe Sorumlusu", "0533 777 88 99", "muhasebe@kahtagida.example", "yes", "yes", "full", "yes", 18, 17, 18, "yes", "no", 6, 3, "yes", "partial", "adequate", "valid", "yes", "mixed", "partially_adequate", "yes", "yes", "ready_with_minor_prep", "space_utility", "Yeni paketleme hattı için ek havalandırma ve pano düzenlemesi 10 gün içinde tamamlanacak.", "stable", "reasonable", "adequate", "no", "yes", "yes", "no", "partial", "yes", "no", "", "conditional", "Üretim ve mali yapı güçlü; yeni makine alanı için havalandırma/elektrik panosu tamamlama şartıyla uygundur.", 37.7845, 38.6231, -8),
         ("E2", "İbrahim Çakmak", "İstanbul", "Başakşehir", "EDF-2026-0201", "İkitelli Hassas Metal ve Kalıp A.Ş.", "completed", "Kemal Arslan", "Yönetim Kurulu Bşk.", "0530 555 66 77", "Selin Yıldız", "Operasyon Müdürü", "0530 888 99 00", "selin@ikitellimetal.example", "yes", "yes", "full", "yes", 55, 53, 55, "yes", "no", 15, 7, "yes", "yes", "strong", "valid", "yes", "good", "adequate", "yes", "yes", "ready_both", "", "", "increase", "strong", "adequate", "no", "yes", "yes", "no", "accessible", "yes", "no", "", "proceed", "CNC parkuru modern, 15 yeni operatör için eğitim ve İSG altyapısı eksiksiz.", 41.0932, 28.8017, -15),
         ("E3", "Fuat Ünalmış", "Adana", "Seyhan", "EDF-2026-0301", "Çukurova Tarım ve Gıda İşleme Ltd.", "completed", "Hasan Öztürk", "Fabrika Müdürü", "0535 123 45 67", "Zeynep Ak", "İK Uzmanı", "0535 765 43 21", "ik@cukurovatarim.example", "yes", "yes", "full", "yes", 30, 29, 30, "yes", "no", 10, 5, "yes", "yes", "adequate", "valid", "yes", "good", "adequate", "yes", "yes", "ready_both", "", "", "increase", "strong", "adequate", "no", "yes", "yes", "no", "accessible", "yes", "no", "", "proceed", "Soğuk hava deposu ve paketleme bandı genişlemeye hazır; 10 yeni personel için SGK/bordro sistemi düzenli.", 36.9914, 35.3308, -10),
@@ -538,7 +582,7 @@ def generate_demo_kobo() -> pd.DataFrame:
         "interviewee_name", "interviewee_title", "contact_phone", "contact2_name", "contact2_title", "contact2_phone", "contact2_email",
         "physical_presence", "signage_address_match", "operational_status", "activity_observed",
         "workers_total", "workers_present", "ssi_workers", "ssi_observation_match", "informal_indicator",
-        "committed_new_hires", "committed_sutp_women", "formal_employment_commitment", "hr_payroll_readiness", "workload_retention_capacity",
+        "committed_new_hires", "committed_sutp", "formal_employment_commitment", "hr_payroll_readiness", "workload_retention_capacity",
         "investment_plan_status", "investment_activity_fit", "existing_equipment_condition", "space_and_utilities_adequacy",
         "investment_employment_link", "cofinancing_readiness", "readiness_emp_machinery", "readiness_gap_type", "readiness_action_note",
         "sales_trend", "post_investment_demand", "financial_health", "tax_ssi_legal_issue", "ongoing_cost_capacity",
@@ -601,9 +645,19 @@ def build_team_queues(teams_df: pd.DataFrame, city_df: pd.DataFrame, district_df
 
     city_team_count: dict[str, int] = {}
     for _, trow in active_teams.iterrows():
+        if int(trow.get("Destek_Firma", 0) or 0) > 0:
+            continue
         for c in [x.strip() for x in str(trow.get("Rota_Iller", "")).split(",") if x.strip()]:
             if c in city_totals:
                 city_team_count[c] = city_team_count.get(c, 0) + 1
+
+    total_support_by_city: dict[str, int] = {}
+    for _, trow in active_teams.iterrows():
+        sup_cnt = int(trow.get("Destek_Firma", 0) or 0)
+        if sup_cnt > 0:
+            sup_cities = [x.strip() for x in str(trow.get("Rota_Iller", "")).split(",") if x.strip()]
+            target_c = sup_cities[0] if sup_cities else "Destek Havuzu"
+            total_support_by_city[target_c] = total_support_by_city.get(target_c, 0) + sup_cnt
 
     queues: dict[str, dict] = {}
     for _, trow in active_teams.iterrows():
@@ -611,22 +665,25 @@ def build_team_queues(teams_df: pd.DataFrame, city_df: pd.DataFrame, district_df
         lead = str(trow.get("Sorumlu", "")).strip()
         sup_cnt = int(trow.get("Destek_Firma", 0) or 0)
         seq = []
-        for c in [x.strip() for x in str(trow.get("Rota_Iller", "")).split(",") if x.strip()]:
-            if c not in city_totals:
-                continue
-            share_div = max(city_team_count.get(c, 1), 1)
-            if use_district and not district_df.empty and share_div == 1:
-                sub_d = district_df[(district_df["İl"] == c) & (district_df["Firma_Sayisi"].fillna(0) > 0)].sort_values(["Sira", "İlçe"])
-                if not sub_d.empty:
-                    for _, dr in sub_d.iterrows():
-                        seq.append((c, str(dr["İlçe"]), int(dr["Firma_Sayisi"]), False))
-                    continue
-            tot_c = city_totals[c]
-            assigned = tot_c // share_div
-            if assigned > 0:
-                seq.append((c, "Tüm İlçeler" if share_div == 1 else "Paylaşımlı Kapsam", assigned, False))
         if sup_cnt > 0:
-            seq.append(("Destek Havuzu", "Ek Destek Ziyareti", sup_cnt, True))
+            sup_cities = [x.strip() for x in str(trow.get("Rota_Iller", "")).split(",") if x.strip()]
+            target_c = sup_cities[0] if sup_cities else "Destek Havuzu"
+            seq.append((target_c, "Ek Destek Kümesi", sup_cnt, True))
+        else:
+            for c in [x.strip() for x in str(trow.get("Rota_Iller", "")).split(",") if x.strip()]:
+                if c not in city_totals:
+                    continue
+                share_div = max(city_team_count.get(c, 1), 1)
+                rem_after_sup = max(0, city_totals[c] - total_support_by_city.get(c, 0))
+                if use_district and not district_df.empty and share_div == 1:
+                    sub_d = district_df[(district_df["İl"] == c) & (district_df["Firma_Sayisi"].fillna(0) > 0)].sort_values(["Sira", "İlçe"])
+                    if not sub_d.empty:
+                        for _, dr in sub_d.iterrows():
+                            seq.append((c, str(dr["İlçe"]), int(dr["Firma_Sayisi"]), False))
+                        continue
+                assigned = rem_after_sup // share_div
+                if assigned > 0:
+                    seq.append((c, "Tüm İlçeler" if share_div == 1 else "Paylaşımlı Kapsam", assigned, False))
         queues[tc] = {"lead": lead, "seq": seq}
     return queues
 
@@ -710,7 +767,7 @@ def run_route_simulation(
         for tc in t_codes:
             c_n, d_n, cnt, act = state[tc]["logs"].get(d, ("-", "-", 0, "-"))
             day_tot += cnt
-            loc_s = f"{c_n}/{d_n}" if d_n not in ["-", "Tüm İlçeler", "Paylaşımlı Kapsam"] else c_n
+            loc_s = f"{c_n}/{d_n}" if d_n not in ["-", "Tüm İlçeler", "Paylaşımlı Kapsam", "Ek Destek Kümesi"] else c_n
             mr[tc] = f"{loc_s} ({cnt})" if cnt > 0 else f"{loc_s} [{act}]"
             detail_rows.append({"Tarih": d.strftime("%d.%m.%Y"), "Gün": TR_DAYS_FULL[d.weekday()], "Ekip": tc, "Sorumlu": state[tc]["lead"], "İl": c_n, "İlçe / Kapsam": d_n, "Faaliyet": act, "Ziyaret": cnt})
         cum += day_tot
@@ -793,26 +850,56 @@ def prepare_kobo_processed(raw_df: pd.DataFrame, col_map: dict, decay_hours: flo
 
 def register_tr_fonts():
     base_dir = os.path.dirname(os.path.abspath(__file__)) if "__file__" in globals() else os.getcwd()
-    font_candidates = [
-        ("TRFont", "TRFontBold", os.path.join(base_dir, "fonts", "DejaVuSans.ttf"), os.path.join(base_dir, "fonts", "DejaVuSans-Bold.ttf")),
-        ("TRFont", "TRFontBold", os.path.join(base_dir, "DejaVuSans.ttf"), os.path.join(base_dir, "DejaVuSans-Bold.ttf")),
-        ("TRFont", "TRFontBold", "C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf"),
-        ("TRFont", "TRFontBold", "C:/Windows/Fonts/calibri.ttf", "C:/Windows/Fonts/calibrib.ttf"),
-        ("TRFont", "TRFontBold", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
-        ("TRFont", "TRFontBold", "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
+    tmp_font_dir = "/tmp/alps_fonts"
+
+    local_candidates = [
+        (os.path.join(base_dir, "font", "DejaVuSans.ttf"), os.path.join(base_dir, "font", "DejaVuSans-Bold.ttf")),
+        (os.path.join(base_dir, "fonts", "DejaVuSans.ttf"), os.path.join(base_dir, "fonts", "DejaVuSans-Bold.ttf")),
+        (os.path.join(base_dir, "DejaVuSans.ttf"), os.path.join(base_dir, "DejaVuSans-Bold.ttf")),
+        ("C:/Windows/Fonts/arial.ttf", "C:/Windows/Fonts/arialbd.ttf"),
+        ("C:/Windows/Fonts/calibri.ttf", "C:/Windows/Fonts/calibrib.ttf"),
+        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+        ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
     ]
-    for reg_name, bold_name, p_reg, p_bold in font_candidates:
-        if p_reg and os.path.exists(p_reg):
-            try:
-                if reg_name not in pdfmetrics.getRegisteredFontNames():
-                    pdfmetrics.registerFont(TTFont(reg_name, p_reg))
-                if p_bold and os.path.exists(p_bold) and bold_name not in pdfmetrics.getRegisteredFontNames():
-                    pdfmetrics.registerFont(TTFont(bold_name, p_bold))
-                elif bold_name not in pdfmetrics.getRegisteredFontNames():
-                    pdfmetrics.registerFont(TTFont(bold_name, p_reg))
-                return reg_name, bold_name
-            except Exception:
-                continue
+
+    def _try_register(p_reg: str, p_bold: str | None) -> tuple[str, str] | None:
+        if not p_reg or not os.path.exists(p_reg) or os.path.getsize(p_reg) < 20000:
+            return None
+        try:
+            if "TRFont" not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(TTFont("TRFont", p_reg))
+            b_path = p_bold if (p_bold and os.path.exists(p_bold) and os.path.getsize(p_bold) >= 20000) else p_reg
+            if "TRFontBold" not in pdfmetrics.getRegisteredFontNames():
+                pdfmetrics.registerFont(TTFont("TRFontBold", b_path))
+            return "TRFont", "TRFontBold"
+        except Exception:
+            return None
+
+    for reg_p, bold_p in local_candidates:
+        res = _try_register(reg_p, bold_p)
+        if res:
+            return res
+
+    try:
+        os.makedirs(tmp_font_dir, exist_ok=True)
+        dl_reg = os.path.join(tmp_font_dir, "DejaVuSans.ttf")
+        dl_bold = os.path.join(tmp_font_dir, "DejaVuSans-Bold.ttf")
+        urls = {
+            dl_reg: "https://github.com/dejavu-fonts/dejavu-fonts/raw/master/ttf/DejaVuSans.ttf",
+            dl_bold: "https://github.com/dejavu-fonts/dejavu-fonts/raw/master/ttf/DejaVuSans-Bold.ttf",
+        }
+        for target_p, u in urls.items():
+            if not os.path.exists(target_p) or os.path.getsize(target_p) < 20000:
+                r = requests.get(u, timeout=15)
+                if r.status_code == 200 and len(r.content) > 20000:
+                    with open(target_p, "wb") as f:
+                        f.write(r.content)
+        res = _try_register(dl_reg, dl_bold)
+        if res:
+            return res
+    except Exception:
+        pass
+
     return "Helvetica", "Helvetica-Bold"
 
 
@@ -825,12 +912,24 @@ def make_placeholder_photo(title_txt: str, subtitle_txt: str) -> Image.Image:
     return img
 
 
-def resolve_row_images(row: pd.Series, media_store: dict[str, bytes], kobo_token: str = "") -> list[tuple[str, Image.Image]]:
-    photo_fields = [
-        ("facade_photo", "Dış Cephe & Tabela"),
-        ("production_equipment_photo", "Üretim Alanı & Mevcut Makine"),
-        ("investment_area_photo", "Yeni Makine Kurulum Alanı"),
-    ]
+def resolve_row_images(row: pd.Series, media_store: dict[str, bytes], kobo_token: str = "", lang: str = "TR") -> list[tuple[str, Image.Image]]:
+    if lang == "EN":
+        photo_fields = [
+            ("facade_photo", "Exterior Facade & Signage"),
+            ("production_equipment_photo", "Production Area & Existing Machinery"),
+            ("investment_area_photo", "New Machinery Installation Area"),
+        ]
+        no_img_txt = "No field photo uploaded / attached"
+        file_prefix = "File"
+    else:
+        photo_fields = [
+            ("facade_photo", "Dış Cephe & Tabela"),
+            ("production_equipment_photo", "Üretim Alanı & Mevcut Makine"),
+            ("investment_area_photo", "Yeni Makine Kurulum Alanı"),
+        ]
+        no_img_txt = "Saha görseli eklenmedi / yüklenmedi"
+        file_prefix = "Dosya"
+
     att_url_map = {}
     raw_atts = row.get("_raw_attachments", [])
     if isinstance(raw_atts, list):
@@ -843,7 +942,7 @@ def resolve_row_images(row: pd.Series, media_store: dict[str, bytes], kobo_token
 
     resolved = []
     for f_col, f_label in photo_fields:
-        val = safe_str(row, f_col, "")
+        val = safe_str(row, f_col, "", lang=lang)
         img_obj = None
         if val and val != "-":
             base_fn = os.path.basename(val)
@@ -861,7 +960,7 @@ def resolve_row_images(row: pd.Series, media_store: dict[str, bytes], kobo_token
                     img_obj = None
 
         if img_obj is None:
-            sub = f"Dosya: {val}" if (val and val != "-") else "Saha görseli eklenmedi / yüklenmedi"
+            sub = f"{file_prefix}: {val}" if (val and val != "-") else no_img_txt
             img_obj = make_placeholder_photo(f_label, sub)
         resolved.append((f_label, img_obj))
     return resolved
@@ -884,6 +983,15 @@ def wrap_text_lines(c_obj: canvas.Canvas, text: str, font_name: str, font_size: 
     return lines
 
 
+def get_sutp_value(row: pd.Series, lang: str = "TR") -> str:
+    for col_cand in ["committed_sutp", "committed_sutp_women"]:
+        if col_cand in row.index:
+            v = safe_str(row, col_cand, "", lang=lang)
+            if v and v != "-":
+                return v
+    return "-"
+
+
 def draw_single_company_page(
     c: canvas.Canvas,
     row: pd.Series,
@@ -891,7 +999,9 @@ def draw_single_company_page(
     font_bold: str,
     media_store: dict[str, bytes],
     kobo_token: str = "",
+    lang: str = "TR",
 ):
+    is_en = (lang == "EN")
     w_page, h_page = A4
     margin = 28
     usable_w = w_page - 2 * margin
@@ -901,15 +1011,20 @@ def draw_single_company_page(
 
     c.setFillColorRGB(0.576, 0.773, 0.992)
     c.setFont(font_bold, 8)
-    c.drawString(margin + 10, h_page - margin - 15, "IOM ENTERPRISE DEVELOPMENT FUND (EDF) – SAHA DOĞRULAMA VE TEKNİK DEĞERLENDİRME FİŞİ")
+    header_sub = (
+        "IOM ENTERPRISE DEVELOPMENT FUND (EDF) – FIELD VERIFICATION & TECHNICAL ASSESSMENT SHEET"
+        if is_en
+        else "IOM ENTERPRISE DEVELOPMENT FUND (EDF) – SAHA DOĞRULAMA VE TEKNİK DEĞERLENDİRME FİŞİ"
+    )
+    c.drawString(margin + 10, h_page - margin - 15, header_sub)
 
-    comp_name = safe_str(row, "_comp", safe_str(row, "company_name", "Firma Adı"))
-    app_id = safe_str(row, "_app_id", safe_str(row, "application_id", "-"))
+    comp_name = safe_str(row, "_comp", safe_str(row, "company_name", "Company Name" if is_en else "Firma Adı", lang=lang), lang=lang)
+    app_id = safe_str(row, "_app_id", safe_str(row, "application_id", "-", lang=lang), lang=lang)
     c.setFillColorRGB(1, 1, 1)
     c.setFont(font_bold, 12)
     c.drawString(margin + 10, h_page - margin - 33, f"{app_id} | {comp_name[:52]}")
 
-    rec_raw = safe_str(row, "final_recommendation", safe_str(row, "_system_recommendation", "conditional")).lower()
+    rec_raw = safe_str(row, "final_recommendation", safe_str(row, "_system_recommendation", "conditional", lang="EN"), lang="EN").lower()
     if rec_raw == "proceed":
         badge_rgb, badge_txt = (0.086, 0.639, 0.290), "PROCEED"
     elif rec_raw == "do_not_proceed":
@@ -929,34 +1044,43 @@ def draw_single_company_page(
     c.setStrokeColorRGB(0.796, 0.835, 0.882)
     c.rect(margin, y - 68, usable_w, 68, fill=1, stroke=1)
 
-    prov = safe_str(row, "_prov", safe_str(row, "province", "-"))
-    dist = safe_str(row, "_dist", safe_str(row, "district", "-"))
-    team = safe_str(row, "_team", safe_str(row, "team_code", "-"))
-    assessor = safe_str(row, "assessor_name", "-")
-    v_time = safe_str(row, "_time_str", "-")
+    prov = safe_str(row, "_prov", safe_str(row, "province", "-", lang=lang), lang=lang)
+    dist = safe_str(row, "_dist", safe_str(row, "district", "-", lang=lang), lang=lang)
+    team = safe_str(row, "_team", safe_str(row, "team_code", "-", lang=lang), lang=lang)
+    assessor = safe_str(row, "assessor_name", "-", lang=lang)
+    v_time = safe_str(row, "_time_str", "-", lang=lang)
     lat_v, lon_v = row.get("_lat"), row.get("_lon")
     gps_s = f"{float(lat_v):.5f}, {float(lon_v):.5f}" if pd.notna(lat_v) and pd.notna(lon_v) else "-"
 
-    c1_name = safe_str(row, "interviewee_name", "-")
-    c1_title = safe_str(row, "interviewee_title", "-")
-    c1_phone = safe_str(row, "contact_phone", "-")
-    c2_name = safe_str(row, "contact2_name", "-")
-    c2_title = safe_str(row, "contact2_title", "-")
-    c2_phone = safe_str(row, "contact2_phone", "-")
+    c1_name = safe_str(row, "interviewee_name", "-", lang=lang)
+    c1_title = safe_str(row, "interviewee_title", "-", lang=lang)
+    c1_phone = safe_str(row, "contact_phone", "-", lang=lang)
+    c2_name = safe_str(row, "contact2_name", "-", lang=lang)
+    c2_title = safe_str(row, "contact2_title", "-", lang=lang)
+    c2_phone = safe_str(row, "contact2_phone", "-", lang=lang)
 
     c.setFillColorRGB(0.118, 0.161, 0.231)
     c.setFont(font_bold, 8.5)
-    c.drawString(margin + 8, y - 14, f"İl / İlçe: {prov} / {dist}   |   Ekip: {team} ({assessor[:24]})   |   Ziyaret: {v_time}   |   GPS: {gps_s}")
-    c.setFont(font_reg, 8)
-    c.drawString(margin + 8, y - 30, f"1. Yetkili: {c1_name} ({c1_title}) – Tel: {c1_phone}")
-    c.drawString(margin + 8, y - 44, f"2. Yetkili: {c2_name} ({c2_title}) – Tel: {c2_phone}")
+    if is_en:
+        c.drawString(margin + 8, y - 14, f"Province / District: {prov} / {dist}   |   Team: {team} ({assessor[:22]})   |   Visit: {v_time}   |   GPS: {gps_s}")
+        c.setFont(font_reg, 8)
+        c.drawString(margin + 8, y - 30, f"1st Contact: {c1_name} ({c1_title}) – Tel: {c1_phone}")
+        c.drawString(margin + 8, y - 44, f"2nd Contact: {c2_name} ({c2_title}) – Tel: {c2_phone}")
+    else:
+        c.drawString(margin + 8, y - 14, f"İl / İlçe: {prov} / {dist}   |   Ekip: {team} ({assessor[:24]})   |   Ziyaret: {v_time}   |   GPS: {gps_s}")
+        c.setFont(font_reg, 8)
+        c.drawString(margin + 8, y - 30, f"1. Yetkili: {c1_name} ({c1_title}) – Tel: {c1_phone}")
+        c.drawString(margin + 8, y - 44, f"2. Yetkili: {c2_name} ({c2_title}) – Tel: {c2_phone}")
 
-    w_tot = safe_str(row, "workers_total", "-")
-    w_ssi = safe_str(row, "ssi_workers", "-")
-    w_new = safe_str(row, "committed_new_hires", "-")
-    w_sutp = safe_str(row, "committed_sutp_women", "-")
+    w_tot = safe_str(row, "workers_total", "-", lang=lang)
+    w_ssi = safe_str(row, "ssi_workers", "-", lang=lang)
+    w_new = safe_str(row, "committed_new_hires", "-", lang=lang)
+    w_sutp = get_sutp_value(row, lang=lang)
     c.setFont(font_bold, 8)
-    c.drawString(margin + 8, y - 59, f"Mevcut Çalışan: {w_tot}   |   SGK Kayıtlı: {w_ssi}   |   Yeni İstihdam Taahhüdü: +{w_new} Kişi (SuTP/Kadın Hedefi: {w_sutp})")
+    if is_en:
+        c.drawString(margin + 8, y - 59, f"Existing Staff: {w_tot}   |   SSI Registered: {w_ssi}   |   New Hiring Commitment: +{w_new} Persons (Temporary Protection / SuTP Target: {w_sutp})")
+    else:
+        c.drawString(margin + 8, y - 59, f"Mevcut Çalışan: {w_tot}   |   SGK Kayıtlı: {w_ssi}   |   Yeni İstihdam Taahhüdü: +{w_new} Kişi (Geçici Koruma / SuTP Hedefi: {w_sutp})")
 
     y -= 80
 
@@ -967,19 +1091,27 @@ def draw_single_company_page(
     c_flg = int(row.get("_critical_flag_count", 0) or 0)
 
     box_w = (usable_w - 18) / 4.0
-    score_cards = [
-        ("FİZİKSEL & İSTİHDAM (%35)", f"{sp_e} / 100", (0.922, 0.953, 0.980)),
-        ("YATIRIM & HAZIRLIK (%40)", f"{si_r} / 100", (0.922, 0.953, 0.980)),
-        ("MALİ & İSG UYUMU (%25)", f"{sf_o} / 100", (0.922, 0.953, 0.980)),
-        ("GENEL PUAN / KRİTİK RİSK", f"{ov_s} / 100  (Risk: {c_flg})", (0.902, 0.957, 0.918) if c_flg == 0 and ov_s >= 75 else (0.996, 0.949, 0.949)),
-    ]
+    if is_en:
+        score_cards = [
+            ("PHYSICAL & EMPLOYMENT (35%)", f"{sp_e} / 100", (0.922, 0.953, 0.980)),
+            ("INVESTMENT & READINESS (40%)", f"{si_r} / 100", (0.922, 0.953, 0.980)),
+            ("FINANCIAL & OHS COMPLIANCE (25%)", f"{sf_o} / 100", (0.922, 0.953, 0.980)),
+            ("OVERALL SCORE / CRITICAL RISK", f"{ov_s} / 100  (Risk: {c_flg})", (0.902, 0.957, 0.918) if c_flg == 0 and ov_s >= 75 else (0.996, 0.949, 0.949)),
+        ]
+    else:
+        score_cards = [
+            ("FİZİKSEL & İSTİHDAM (%35)", f"{sp_e} / 100", (0.922, 0.953, 0.980)),
+            ("YATIRIM & HAZIRLIK (%40)", f"{si_r} / 100", (0.922, 0.953, 0.980)),
+            ("MALİ & İSG UYUMU (%25)", f"{sf_o} / 100", (0.922, 0.953, 0.980)),
+            ("GENEL PUAN / KRİTİK RİSK", f"{ov_s} / 100  (Risk: {c_flg})", (0.902, 0.957, 0.918) if c_flg == 0 and ov_s >= 75 else (0.996, 0.949, 0.949)),
+        ]
     for idx, (s_lbl, s_val, bg_rgb) in enumerate(score_cards):
         bx = margin + idx * (box_w + 6)
         c.setFillColorRGB(*bg_rgb)
         c.setStrokeColorRGB(0.796, 0.835, 0.882)
         c.rect(bx, y - 40, box_w, 40, fill=1, stroke=1)
         c.setFillColorRGB(0.278, 0.333, 0.412)
-        c.setFont(font_bold, 7)
+        c.setFont(font_bold, 6.8 if is_en else 7)
         c.drawCentredString(bx + box_w / 2, y - 14, s_lbl)
         c.setFillColorRGB(0.106, 0.212, 0.365)
         c.setFont(font_bold, 10.5)
@@ -988,41 +1120,61 @@ def draw_single_company_page(
     y -= 52
 
     r_code = str(row.get("readiness_emp_machinery") or "-").strip()
-    r_text = READINESS_LABELS.get(r_code, safe_str(row, "readiness_emp_machinery", "-"))
+    r_text = READINESS_LABELS[lang].get(r_code, safe_str(row, "readiness_emp_machinery", "-", lang=lang))
     g_code = str(row.get("readiness_gap_type") or "").strip()
-    g_text = GAP_LABELS.get(g_code, safe_str(row, "readiness_gap_type", ""))
-    act_note = safe_str(row, "readiness_action_note", "")
+    g_text = GAP_LABELS[lang].get(g_code, safe_str(row, "readiness_gap_type", "", lang=lang))
+    act_note = safe_str(row, "readiness_action_note", "", lang=lang)
 
     c.setFillColorRGB(0.996, 0.969, 0.878)
     c.setStrokeColorRGB(0.961, 0.620, 0.043)
     c.rect(margin, y - 44, usable_w, 44, fill=1, stroke=1)
     c.setFillColorRGB(0.573, 0.251, 0.055)
     c.setFont(font_bold, 8.5)
-    c.drawString(margin + 8, y - 14, f"Düzenli İstihdam & Makine Alımı Hazırlığı: {r_text}")
-    c.setFillColorRGB(0.118, 0.161, 0.231)
-    c.setFont(font_reg, 8)
-    gap_line = f"Darboğaz / Eksik Alanı: {g_text}" if (g_text and g_text != "-") else "Darboğaz / Eksik Alanı: Yok – Doğrudan uygulamaya hazır"
-    if act_note and act_note != "-":
-        gap_line += f" | Not: {act_note[:75]}"
+    if is_en:
+        c.drawString(margin + 8, y - 14, f"Formal Employment & Machinery Readiness: {r_text}")
+        c.setFillColorRGB(0.118, 0.161, 0.231)
+        c.setFont(font_reg, 8)
+        gap_line = f"Bottleneck / Gap Area: {g_text}" if (g_text and g_text != "-") else "Bottleneck / Gap Area: None – Ready for immediate implementation"
+        if act_note and act_note != "-":
+            gap_line += f" | Note: {act_note[:75]}"
+    else:
+        c.drawString(margin + 8, y - 14, f"Düzenli İstihdam & Makine Alımı Hazırlığı: {r_text}")
+        c.setFillColorRGB(0.118, 0.161, 0.231)
+        c.setFont(font_reg, 8)
+        gap_line = f"Darboğaz / Eksik Alanı: {g_text}" if (g_text and g_text != "-") else "Darboğaz / Eksik Alanı: Yok – Doğrudan uygulamaya hazır"
+        if act_note and act_note != "-":
+            gap_line += f" | Not: {act_note[:75]}"
     c.drawString(margin + 8, y - 31, gap_line)
 
     y -= 56
 
     c.setFillColorRGB(0.106, 0.212, 0.365)
     c.setFont(font_bold, 9)
-    c.drawString(margin, y - 10, "TEKNİK, OPERASYONEL VE UYUM GÖSTERGELERİ")
+    c.drawString(margin, y - 10, "TECHNICAL, OPERATIONAL AND COMPLIANCE INDICATORS" if is_en else "TEKNİK, OPERASYONEL VE UYUM GÖSTERGELERİ")
     y -= 16
 
-    kv_pairs = [
-        ("Fiziksel Varlık / Tabela-NACE", f"{safe_str(row,'physical_presence')} / {safe_str(row,'signage_address_match')}"),
-        ("Faaliyet Durumu / Üretim Gözlemi", f"{safe_str(row,'operational_status')} / {safe_str(row,'activity_observed')}"),
-        ("SGK Uyumu / Kayıt Dışı Gösterge", f"{safe_str(row,'ssi_observation_match')} / {safe_str(row,'informal_indicator')}"),
-        ("İK-Bordro Düzeni / Tutma Kapasitesi", f"{safe_str(row,'hr_payroll_readiness')} / {safe_str(row,'workload_retention_capacity')}"),
-        ("Yatırım Planı / Makine-Süreç Uyumu", f"{safe_str(row,'investment_plan_status')} / {safe_str(row,'investment_activity_fit')}"),
-        ("Alan-Elektrik Altyapısı / Eş Finansman", f"{safe_str(row,'space_and_utilities_adequacy')} / {safe_str(row,'cofinancing_readiness')}"),
-        ("Pazar Talebi / Mali Sağlık / Vergi-SGK", f"{safe_str(row,'post_investment_demand')} / {safe_str(row,'financial_health')} / Sorun: {safe_str(row,'tax_ssi_legal_issue')}"),
-        ("İSG Standartları / Acil Risk / Koruma", f"{safe_str(row,'ohs_standards_ok')} / Acil: {safe_str(row,'acute_ohs_risk')} / Fraud-Koruma: {safe_str(row,'safeguarding_fraud_flag')}"),
-    ]
+    if is_en:
+        kv_pairs = [
+            ("Physical Presence / Signage-NACE", f"{safe_str(row,'physical_presence',lang='EN')} / {safe_str(row,'signage_address_match',lang='EN')}"),
+            ("Operational Status / Activity Observed", f"{safe_str(row,'operational_status',lang='EN')} / {safe_str(row,'activity_observed',lang='EN')}"),
+            ("SSI Match / Informal Indicator", f"{safe_str(row,'ssi_observation_match',lang='EN')} / {safe_str(row,'informal_indicator',lang='EN')}"),
+            ("HR-Payroll Readiness / Retention Cap.", f"{safe_str(row,'hr_payroll_readiness',lang='EN')} / {safe_str(row,'workload_retention_capacity',lang='EN')}"),
+            ("Investment Plan / Activity Fit", f"{safe_str(row,'investment_plan_status',lang='EN')} / {safe_str(row,'investment_activity_fit',lang='EN')}"),
+            ("Space-Utilities / Co-Financing", f"{safe_str(row,'space_and_utilities_adequacy',lang='EN')} / {safe_str(row,'cofinancing_readiness',lang='EN')}"),
+            ("Market Demand / Financial / Tax-SSI", f"{safe_str(row,'post_investment_demand',lang='EN')} / {safe_str(row,'financial_health',lang='EN')} / Issue: {safe_str(row,'tax_ssi_legal_issue',lang='EN')}"),
+            ("OHS Standards / Acute Risk / Safeguarding", f"{safe_str(row,'ohs_standards_ok',lang='EN')} / Acute: {safe_str(row,'acute_ohs_risk',lang='EN')} / Flag: {safe_str(row,'safeguarding_fraud_flag',lang='EN')}"),
+        ]
+    else:
+        kv_pairs = [
+            ("Fiziksel Varlık / Tabela-NACE", f"{safe_str(row,'physical_presence')} / {safe_str(row,'signage_address_match')}"),
+            ("Faaliyet Durumu / Üretim Gözlemi", f"{safe_str(row,'operational_status')} / {safe_str(row,'activity_observed')}"),
+            ("SGK Uyumu / Kayıt Dışı Gösterge", f"{safe_str(row,'ssi_observation_match')} / {safe_str(row,'informal_indicator')}"),
+            ("İK-Bordro Düzeni / Tutma Kapasitesi", f"{safe_str(row,'hr_payroll_readiness')} / {safe_str(row,'workload_retention_capacity')}"),
+            ("Yatırım Planı / Makine-Süreç Uyumu", f"{safe_str(row,'investment_plan_status')} / {safe_str(row,'investment_activity_fit')}"),
+            ("Alan-Elektrik Altyapısı / Eş Finansman", f"{safe_str(row,'space_and_utilities_adequacy')} / {safe_str(row,'cofinancing_readiness')}"),
+            ("Pazar Talebi / Mali Sağlık / Vergi-SGK", f"{safe_str(row,'post_investment_demand')} / {safe_str(row,'financial_health')} / Sorun: {safe_str(row,'tax_ssi_legal_issue')}"),
+            ("İSG Standartları / Acil Risk / Koruma", f"{safe_str(row,'ohs_standards_ok')} / Acil: {safe_str(row,'acute_ohs_risk')} / Fraud-Koruma: {safe_str(row,'safeguarding_fraud_flag')}"),
+        ]
 
     row_h = 17
     col_w_half = usable_w / 2.0
@@ -1034,26 +1186,31 @@ def draw_single_company_page(
         c.setStrokeColorRGB(0.820, 0.855, 0.898)
         c.rect(rx, ry, col_w_half, row_h, fill=1, stroke=1)
         c.setFillColorRGB(0.118, 0.161, 0.231)
-        c.setFont(font_bold, 7.5)
+        c.setFont(font_bold, 7.3)
         c.drawString(rx + 5, ry + 5, f"{k_lbl}:")
-        c.setFont(font_reg, 7.5)
+        c.setFont(font_reg, 7.3)
         c.drawRightString(rx + col_w_half - 5, ry + 5, str(v_lbl)[:32])
 
     y -= (4 * row_h + 12)
 
     c.setFillColorRGB(0.106, 0.212, 0.365)
     c.setFont(font_bold, 9)
-    c.drawString(margin, y - 10, "ASSESSOR DEĞERLENDİRME YORUMU VE KARAR GEREKÇESİ")
+    c.drawString(margin, y - 10, "ASSESSOR EVALUATION COMMENTARY & DECISION RATIONALE" if is_en else "ASSESSOR DEĞERLENDİRME YORUMU VE KARAR GEREKÇESİ")
     y -= 15
 
-    reason_txt = safe_str(row, "final_recommendation_reason", "Saha gözlemi ve görüşme bulgularına göre teknik değerlendirme tamamlanmıştır.")
-    cond_txt = safe_str(row, "conditions_required", "")
-    risk_txt = safe_str(row, "safeguarding_fraud_note", safe_str(row, "tax_ssi_legal_note", ""))
+    default_reason = (
+        "Technical field verification completed based on on-site observation, document check, and management interviews."
+        if is_en
+        else "Saha gözlemi ve görüşme bulgularına göre teknik değerlendirme tamamlanmıştır."
+    )
+    reason_txt = safe_str(row, "final_recommendation_reason", default_reason, lang=lang)
+    cond_txt = safe_str(row, "conditions_required", "", lang=lang)
+    risk_txt = safe_str(row, "safeguarding_fraud_note", safe_str(row, "tax_ssi_legal_note", "", lang=lang), lang=lang)
     full_comment = reason_txt
     if cond_txt and cond_txt != "-":
-        full_comment += f" | Şartlar: {cond_txt}"
+        full_comment += f" | {'Conditions' if is_en else 'Şartlar'}: {cond_txt}"
     if risk_txt and risk_txt != "-":
-        full_comment += f" | Kritik Not: {risk_txt}"
+        full_comment += f" | {'Critical Note' if is_en else 'Kritik Not'}: {risk_txt}"
 
     c.setFillColorRGB(0.973, 0.980, 0.988)
     c.setStrokeColorRGB(0.796, 0.835, 0.882)
@@ -1068,10 +1225,10 @@ def draw_single_company_page(
 
     c.setFillColorRGB(0.106, 0.212, 0.365)
     c.setFont(font_bold, 9)
-    c.drawString(margin, y - 10, "SAHA DOĞRULAMA KANIT GÖRSELLERİ")
+    c.drawString(margin, y - 10, "FIELD VERIFICATION PHOTOGRAPHIC EVIDENCE" if is_en else "SAHA DOĞRULAMA KANIT GÖRSELLERİ")
     y -= 16
 
-    photos = resolve_row_images(row, media_store, kobo_token)
+    photos = resolve_row_images(row, media_store, kobo_token, lang=lang)
     img_gap = 8
     img_box_w = (usable_w - 2 * img_gap) / 3.0
     img_box_h = max(135.0, y - margin - 24)
@@ -1103,35 +1260,280 @@ def draw_single_company_page(
 
     c.setFillColorRGB(0.392, 0.455, 0.545)
     c.setFont(font_reg, 7)
-    c.drawString(margin, margin - 12, f"ALPS Danışmanlık – IOM EDF Saha Doğrulama Raporu (Ref: 30000032247 / IS0224) | Oluşturulma: {datetime.datetime.now().strftime('%d.%m.%Y %H:%M')}")
-    c.drawRightString(w_page - margin, margin - 12, f"Aday Sınıfı: {safe_str(row, '_is_prime_candidate', '-')}")
+    raw_prime = safe_str(row, "_is_prime_candidate", "-", lang=lang)
+    disp_prime = PRIME_CLASS_EN.get(raw_prime, raw_prime) if is_en else raw_prime
+    if is_en:
+        c.drawString(margin, margin - 12, f"ALPS Consultancy – IOM EDF Field Verification Report (Ref: RFP 30000032247) | Generated: {datetime.datetime.now().strftime('%d.%m.%Y %H:%M')}")
+        c.drawRightString(w_page - margin, margin - 12, f"Candidate Class: {disp_prime} | Final Grant Decision: IOM")
+    else:
+        c.drawString(margin, margin - 12, f"ALPS Danışmanlık – IOM EDF Saha Doğrulama Raporu (Ref: RFP 30000032247) | Oluşturulma: {datetime.datetime.now().strftime('%d.%m.%Y %H:%M')}")
+        c.drawRightString(w_page - margin, margin - 12, f"Aday Sınıfı: {disp_prime} | Nihai Karar Yetkisi: IOM")
 
 
-def build_companies_pdf(df_rows: pd.DataFrame, media_store: dict[str, bytes], kobo_token: str = "") -> bytes:
+def build_companies_pdf(df_rows: pd.DataFrame, media_store: dict[str, bytes], kobo_token: str = "", lang: str = "TR") -> bytes:
     f_reg, f_bold = register_tr_fonts()
     buf = io.BytesIO()
     c = canvas.Canvas(buf, pagesize=A4)
     for idx, (_, r) in enumerate(df_rows.iterrows()):
         if idx > 0:
             c.showPage()
-        draw_single_company_page(c, r, f_reg, f_bold, media_store, kobo_token)
+        draw_single_company_page(c, r, f_reg, f_bold, media_store, kobo_token, lang=lang)
     c.save()
     return buf.getvalue()
 
 
-def build_companies_zip(df_rows: pd.DataFrame, media_store: dict[str, bytes], kobo_token: str = "") -> bytes:
+def build_companies_zip(df_rows: pd.DataFrame, media_store: dict[str, bytes], kobo_token: str = "", lang: str = "TR") -> bytes:
     f_reg, f_bold = register_tr_fonts()
     zip_buf = io.BytesIO()
+    suffix = "Assessment_Report" if lang == "EN" else "Degerlendirme_Raporu"
     with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
         for idx, (_, r) in enumerate(df_rows.iterrows()):
             one_buf = io.BytesIO()
             c = canvas.Canvas(one_buf, pagesize=A4)
-            draw_single_company_page(c, r, f_reg, f_bold, media_store, kobo_token)
+            draw_single_company_page(c, r, f_reg, f_bold, media_store, kobo_token, lang=lang)
             c.save()
-            aid = safe_str(r, "_app_id", f"Firma_{idx+1}").replace("/", "_")
-            cname = safe_str(r, "_comp", "Rapor").replace("/", "_")[:28]
-            zf.writestr(f"{aid}_{cname}.pdf", one_buf.getvalue())
+            aid = safe_str(r, "_app_id", f"Firm_{idx+1}" if lang == "EN" else f"Firma_{idx+1}", lang=lang).replace("/", "_")
+            cname = safe_str(r, "_comp", "Report" if lang == "EN" else "Rapor", lang=lang).replace("/", "_")[:28]
+            zf.writestr(f"{aid}_{cname}_{suffix}.pdf", one_buf.getvalue())
     return zip_buf.getvalue()
+
+
+# ---------------------------------------------------------
+# HAFTALIK FAALİYET RAPORU ŞABLONU (WORD .DOCX & MARKDOWN - TR / EN)
+# ---------------------------------------------------------
+def build_weekly_report_docx(
+    lang: str,
+    week_no: int,
+    period_start: datetime.date,
+    period_end: datetime.date,
+    proc_kobo: pd.DataFrame,
+    tm_df: pd.DataFrame,
+    det_df: pd.DataFrame,
+    challenges_txt: str,
+    next_week_txt: str,
+) -> bytes:
+    is_en = (lang == "EN")
+    doc = Document()
+    NAVY = RGBColor(15, 23, 42)
+    TEAL = RGBColor(13, 148, 136)
+    SLATE = RGBColor(51, 65, 85)
+    BODY = RGBColor(28, 32, 38)
+
+    for sec in doc.sections:
+        sec.top_margin = Inches(0.85)
+        sec.bottom_margin = Inches(0.85)
+        sec.left_margin = Inches(1.0)
+        sec.right_margin = Inches(0.85)
+
+    def _bg(cell, hx):
+        cell._tc.get_or_add_tcPr().append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{hx}"/>'))
+
+    def _pad(cell, t=75, b=75, l=95, r=95):
+        cell._tc.get_or_add_tcPr().append(parse_xml(
+            f'<w:tcMar {nsdecls("w")}><w:top w:w="{t}" w:type="dxa"/><w:bottom w:w="{b}" w:type="dxa"/>'
+            f'<w:left w:w="{l}" w:type="dxa"/><w:right w:w="{r}" w:type="dxa"/></w:tcMar>'
+        ))
+
+    def _run(p, txt, sz=10.5, bold=False, italic=False, clr=BODY):
+        r = p.add_run(txt)
+        r.font.name = "Times New Roman"
+        r.font.size = Pt(sz)
+        r.bold = bold
+        r.italic = italic
+        r.font.color.rgb = clr
+        return r
+
+    # Banner
+    btbl = doc.add_table(rows=1, cols=1)
+    btbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    bc = btbl.rows[0].cells[0]
+    bc.width = Inches(6.6)
+    _bg(bc, "0F172A")
+    _pad(bc, 140, 140, 150, 150)
+    bp1 = bc.paragraphs[0]
+    bp1.paragraph_format.space_after = Pt(3)
+    _run(bp1, "IOM ENTERPRISE DEVELOPMENT FUND (EDF) – FIELD VERIFICATION SERVICES" if is_en else "IOM ENTERPRISE DEVELOPMENT FUND (EDF) – SAHA DOĞRULAMA HİZMETLERİ", sz=9.5, bold=True, clr=RGBColor(147, 197, 253))
+    bp2 = bc.add_paragraph()
+    bp2.paragraph_format.space_after = Pt(2)
+    _run(bp2, f"WEEKLY PROGRESS & QUALITY ASSURANCE REPORT (WEEK {week_no})" if is_en else f"HAFTALIK SAHA FAALİYET VE KALİTE KONTROL RAPORU (HAFTA {week_no})", sz=14, bold=True, clr=RGBColor(255, 255, 255))
+    bp3 = bc.add_paragraph()
+    bp3.paragraph_format.space_after = Pt(0)
+    _run(
+        bp3,
+        f"Contract Ref: RFP 30000032247  |  Reporting Period: {period_start.strftime('%d.%m.%Y')} – {period_end.strftime('%d.%m.%Y')}  |  Contractor: ALPS Consultancy"
+        if is_en
+        else f"Sözleşme Ref: RFP 30000032247  |  Raporlama Dönemi: {period_start.strftime('%d.%m.%Y')} – {period_end.strftime('%d.%m.%Y')}  |  Yüklenici: ALPS Danışmanlık",
+        sz=9,
+        italic=True,
+        clr=RGBColor(226, 232, 240),
+    )
+
+    doc.add_paragraph().paragraph_format.space_after = Pt(4)
+
+    # Filter weekly slice from proc_kobo
+    if not proc_kobo.empty and "_dt" in proc_kobo.columns:
+        dt_dates = proc_kobo["_dt"].dt.date
+        wk_df = proc_kobo[(dt_dates >= period_start) & (dt_dates <= period_end)].copy()
+    else:
+        wk_df = pd.DataFrame()
+
+    tot_plan = int(det_df["Ziyaret"].sum()) if not det_df.empty else 0
+    cum_done = len(proc_kobo)
+    wk_done = len(wk_df)
+    wk_ready = int((wk_df["_is_prime_candidate"] == "EVET_ONCELIKLI").sum()) if not wk_df.empty else 0
+    cum_ready = int((proc_kobo["_is_prime_candidate"] == "EVET_ONCELIKLI").sum()) if not proc_kobo.empty else 0
+    wk_crit = int((wk_df["_critical_flag_count"] > 0).sum()) if not wk_df.empty else 0
+    cum_crit = int((proc_kobo["_critical_flag_count"] > 0).sum()) if not proc_kobo.empty else 0
+    cum_dup = int(proc_kobo["_is_duplicate"].sum()) if not proc_kobo.empty else 0
+    avg_sc = round(float(proc_kobo["_overall_score"].mean()), 1) if not proc_kobo.empty else 0.0
+
+    def _h2(txt):
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = Pt(10)
+        p.paragraph_format.space_after = Pt(4)
+        p._p.get_or_add_pPr().append(parse_xml(f'<w:pBdr {nsdecls("w")}><w:bottom w:val="single" w:sz="8" w:space="2" w:color="0D9488"/></w:pBdr>'))
+        _run(p, txt, sz=11.5, bold=True, clr=NAVY)
+
+    def _tbl(headers, rows, widths):
+        t = doc.add_table(rows=len(rows) + 1, cols=len(headers))
+        t.alignment = WD_TABLE_ALIGNMENT.CENTER
+        t.style = "Table Grid"
+        for ci, h in enumerate(headers):
+            c = t.rows[0].cells[ci]
+            c.width = Inches(widths[ci])
+            _bg(c, "0F172A")
+            _pad(c, 70, 70, 85, 85)
+            p = c.paragraphs[0]
+            p.paragraph_format.space_after = Pt(0)
+            _run(p, h, sz=9.5, bold=True, clr=RGBColor(255, 255, 255))
+        for ri, rv in enumerate(rows):
+            bg = "F8FAFC" if ri % 2 == 1 else "FFFFFF"
+            for ci, val in enumerate(rv):
+                c = t.rows[ri + 1].cells[ci]
+                c.width = Inches(widths[ci])
+                _bg(c, bg)
+                _pad(c, 55, 55, 85, 85)
+                p = c.paragraphs[0]
+                p.paragraph_format.space_after = Pt(0)
+                _run(p, str(val), sz=9.5, bold=(ci == 0), clr=NAVY if ci == 0 else BODY)
+        sp = doc.add_paragraph()
+        sp.paragraph_format.space_after = Pt(4)
+
+    # Section 1: Executive KPIs
+    _h2("1. Executive Progress & Operational KPIs" if is_en else "1. Yönetici Özeti ve Operasyonel İlerleme Göstergeleri")
+    if is_en:
+        _tbl(
+            ["Indicator", "This Week", "Cumulative", "Notes / Target Reference"],
+            [
+                ["Completed Field Verifications", str(wk_done), f"{cum_done} / {tot_plan}", f"Completion rate: %{(cum_done / max(tot_plan, 1) * 100):.1f}"],
+                ["Priority Ready Firms (Employment + Machinery)", str(wk_ready), str(cum_ready), "Meets >=2 new hires & >=1 SuTP condition"],
+                ["Average Technical Readiness Score", "-", f"{avg_sc} / 100", "Weighted rubric (35% / 40% / 25%)"],
+                ["Critical Risk / Escalation Flags", str(wk_crit), str(cum_crit), "Reported immediately via IOM escalation channel"],
+                ["Duplicate Applicant ID Checks", "-", str(cum_dup), "Deduplicated across E1–E8 teams"],
+            ],
+            [2.4, 1.0, 1.1, 2.1],
+        )
+    else:
+        _tbl(
+            ["Gösterge", "Bu Hafta", "Kümülatif", "Not / Hedef Referansı"],
+            [
+                ["Tamamlanan Saha Doğrulaması", str(wk_done), f"{cum_done} / {tot_plan}", f"Genel gerçekleşme oranı: %{(cum_done / max(tot_plan, 1) * 100):.1f}"],
+                ["Öncelikli Hazır Firma (İstihdam + Makine)", str(wk_ready), str(cum_ready), "En az 2 yeni istihdam + 1 SuTP koşulunu sağlar"],
+                ["Ortalama Teknik Hazırlık Puanı", "-", f"{avg_sc} / 100", "Ağırlıklı puanlama (%35 / %40 / %25)"],
+                ["Kritik Risk / Eskalasyon Bayrağı", str(wk_crit), str(cum_crit), "Rutin rapor beklenmeden IOM kanalına bildirilir"],
+                ["Mükerrer Başvuru (Applicant ID) Kontrolü", "-", str(cum_dup), "E1–E8 ekipleri arasında tekilleştirildi"],
+            ],
+            [2.4, 1.0, 1.1, 2.1],
+        )
+
+    # Section 2: Team-by-Team Progress
+    _h2("2. Team-by-Team Deployment & Plan vs. Actual Status" if is_en else "2. Ekip Bazlı Saha Konuşlandırma ve Plan – Gerçekleşen Durumu")
+    t_rows_doc = []
+    if not tm_df.empty:
+        done_all_map = proc_kobo.groupby("_team").size().to_dict() if not proc_kobo.empty else {}
+        done_wk_map = wk_df.groupby("_team").size().to_dict() if not wk_df.empty else {}
+        for _, tr in tm_df.iterrows():
+            ek = str(tr["Ekip"]).strip().upper()
+            sor = str(tr["Sorumlu"]).strip()
+            pln = int(tr["Toplam Firma"])
+            w_c = int(done_wk_map.get(ek, 0))
+            c_c = int(done_all_map.get(ek, 0))
+            rem = max(0, pln - c_c)
+            pct = f"%{(c_c / max(pln, 1) * 100):.1f}"
+            t_rows_doc.append([ek, sor, str(pln), str(w_c), str(c_c), str(rem), pct])
+    if is_en:
+        _tbl(["Team", "Team Lead", "Target", "This Week", "Cumulative", "Remaining", "Progress"], t_rows_doc or [["E1–E8", "-", "800", "0", "0", "800", "%0.0"]], [0.6, 1.85, 0.75, 0.85, 0.9, 0.85, 0.8])
+    else:
+        _tbl(["Ekip", "Ekip Sorumlusu", "Hedef", "Bu Hafta", "Kümülatif", "Kalan", "İlerleme"], t_rows_doc or [["E1–E8", "-", "800", "0", "0", "800", "%0.0"]], [0.6, 1.85, 0.75, 0.85, 0.9, 0.85, 0.8])
+
+    # Section 3: Provincial Breakdown
+    _h2("3. Provincial Distribution & Quality Assurance Summary" if is_en else "3. İl Bazlı Gerçekleşme ve Kalite Güvence Özeti")
+    p_rows_doc = []
+    if not proc_kobo.empty:
+        for prov_name, grp in proc_kobo.groupby("_prov"):
+            w_p = int((wk_df["_prov"] == prov_name).sum()) if not wk_df.empty else 0
+            c_p = len(grp)
+            p_p = int((grp["_is_prime_candidate"] == "EVET_ONCELIKLI").sum())
+            r_p = int((grp["_critical_flag_count"] > 0).sum())
+            avg_p = round(float(grp["_overall_score"].mean()), 1)
+            p_rows_doc.append([str(prov_name), str(w_p), str(c_p), str(p_p), str(r_p), f"{avg_p}/100"])
+    if is_en:
+        _tbl(["Province", "This Week", "Cumulative", "Priority Ready", "Critical Risk", "Avg. Score"], p_rows_doc or [["-", "0", "0", "0", "0", "-"]], [1.6, 0.95, 1.0, 1.05, 1.0, 1.0])
+    else:
+        _tbl(["İl", "Bu Hafta", "Kümülatif", "Öncelikli Hazır", "Kritik Risk", "Ort. Puan"], p_rows_doc or [["-", "0", "0", "0", "0", "-"]], [1.6, 0.95, 1.0, 1.05, 1.0, 1.0])
+
+    # Section 4: QA & Safeguarding Checklist
+    _h2("4. Second-Eye Quality Control, Safeguarding & Schedule Compliance" if is_en else "4. İkinci Göz Kalite Kontrolü, Koruma ve Takvim Uyumu")
+    if is_en:
+        _tbl(
+            ["Control Dimension", "Weekly Verification Status"],
+            [
+                ["Independent Second-Eye Review", "All completed KoboToolbox records reviewed by a non-originating QA reviewer before batch delivery."],
+                ["Evidence & Signed Minutes (Annex A-I)", "GPS coordinates, photo consent, 3 facility photo categories, and signed visit forms verified."],
+                ["Safeguarding / PSEA / Child Labour / OHS", f"{wk_crit} critical flag(s) detected this week; escalated immediately to IOM focal point where applicable."],
+                ["Schedule Delay Notification (Max 2 Days)", "No unmitigated delay exceeding the 2-day ToR notification threshold; reserve days maintained."],
+            ],
+            [2.3, 4.3],
+        )
+    else:
+        _tbl(
+            ["Kontrol Başlığı", "Haftalık Doğrulama Durumu"],
+            [
+                ["Bağımsız İkinci Göz Kontrolü", "Tamamlanan tüm KoboToolbox kayıtları, kaydı oluşturmayan incelemeci tarafından kontrol edilmektedir."],
+                ["Kanıt ve İmzalı Tutanak (Ek A-I)", "GPS konumu, fotoğraf izni, 3 kategori saha görseli ve imzalı ziyaret tutanağı eşleşmesi doğrulandı."],
+                ["Koruma / PSEA / Çocuk İşçiliği / İSG", f"Bu hafta {wk_crit} kritik risk bayrağı tespit edildi; ilgili vakalar derhal IOM odak kişisine bildirildi."],
+                ["Gecikme Bildirim Sınırı (En Çok 2 Gün)", "İş tanımındaki 2 günlük yazılı bildirim sınırını aşan öngörülmemiş sapma bulunmamaktadır."],
+            ],
+            [2.3, 4.3],
+        )
+
+    # Section 5: Field Observations, Challenges & Next Week Plan
+    _h2("5. Key Field Observations, Bottlenecks & Next Week Action Plan" if is_en else "5. Öne Çıkan Saha Bulguları, Darboğazlar ve Gelecek Hafta Planı")
+    p_obs = doc.add_paragraph()
+    p_obs.paragraph_format.space_after = Pt(6)
+    _run(p_obs, ("Key Observations & Bottlenecks: " if is_en else "Öne Çıkan Saha Bulguları ve Darboğazlar: "), sz=10.5, bold=True, clr=NAVY)
+    _run(p_obs, challenges_txt.strip() or ("No major operational bottlenecks reported during the period." if is_en else "Raporlama döneminde operasyonu aksatan kritik bir saha engeli yaşanmamıştır."), sz=10.5)
+
+    p_nxt = doc.add_paragraph()
+    p_nxt.paragraph_format.space_after = Pt(8)
+    _run(p_nxt, ("Planned Activities for Next Week: " if is_en else "Gelecek Hafta Planlanan Faaliyetler: "), sz=10.5, bold=True, clr=NAVY)
+    _run(p_nxt, next_week_txt.strip() or ("Continue scheduled field visits per Annex D routing, complete second-eye QA checks, and submit verified batch to IOM." if is_en else "Ek D takvimine uygun saha ziyaretlerinin sürdürülmesi, ikinci göz kalite kontrollerinin tamamlanması ve onaylı partinin IOM'a iletilmesi."), sz=10.5)
+
+    p_f = doc.add_paragraph()
+    p_f.paragraph_format.space_before = Pt(10)
+    _run(
+        p_f,
+        "Prepared by: Mücahit Abdullah İlkdoğan – Project Lead & General Coordinator (ALPS Consultancy)  |  Final Beneficiary Decision Authority: IOM"
+        if is_en
+        else "Hazırlayan: Mücahit Abdullah İlkdoğan – Proje Sorumlusu ve Genel Koordinatör (ALPS Danışmanlık)  |  Nihai Hibe Karar Yetkisi: IOM",
+        sz=9,
+        italic=True,
+        clr=SLATE,
+    )
+
+    out_buf = io.BytesIO()
+    doc.save(out_buf)
+    return out_buf.getvalue()
 
 
 if not isinstance(st.session_state.get("city_df"), pd.DataFrame) or st.session_state.city_df.empty or "İl" not in st.session_state.city_df.columns:
@@ -1200,7 +1602,7 @@ with st.sidebar:
     start_date = st.date_input("Saha Başlangıcı", value=datetime.date(2026, 12, 22))
     daily_cap = st.slider("Günlük Ziyaret / Ekip-Gün", min_value=5, max_value=15, value=10, step=1)
     work_sat_def = st.checkbox("Varsayılan Cumartesi çalışması", value=False)
-    sat_on = st.multiselect("Cumartesi ÇALIŞACAK iller (+)", options=all_cities_list, default=["Adıyaman"] if ("Adıyaman" in all_cities_list and not work_sat_def) else [])
+    sat_on = st.multiselect("Cumartesi ÇALIŞACAK iller (+)", options=all_cities_list, default=[])
     sat_off = st.multiselect("Cumartesi ÇALIŞMAYACAK iller (-)", options=all_cities_list, default=[])
     work_sun = st.checkbox("Pazar günleri çalışılsın", value=False)
     hol_1jan = st.checkbox("1 Ocak 2027 Yılbaşı tatili", value=True)
@@ -1261,10 +1663,11 @@ mat_df, det_df, tm_df, end_vis_d, fin_del_d = run_route_simulation(
     work_sunday=work_sun, holiday_date=hol_dt, transition_day=trans_day, buffer_days=buf_days,
 )
 
-tab_exec, tab_map, tab_firm_pdf, tab_route, tab_city, tab_teams = st.tabs([
+tab_exec, tab_map, tab_firm_pdf, tab_weekly, tab_route, tab_city, tab_teams = st.tabs([
     "🎯 Yönetici Kokpiti & Alarmlar",
     "📍 Canlı Ekip & Sönen Harita",
-    "📄 Firma Bazlı PDF Rapor & Görseller",
+    "📄 Firma Bazlı PDF Rapor (TR / EN)",
+    "📋 Haftalık Faaliyet Raporu",
     "🗓️ Esnek Rota & Sapma Takibi",
     "🏙️ İl & İlçe Yönetimi",
     "👷 Ekip Yönetimi",
@@ -1333,7 +1736,7 @@ with tab_exec:
     with col_b1:
         st.markdown("### 📊 İstihdam + Makine Hazırlık Dağılımı")
         if not proc_kobo.empty:
-            r_counts = proc_kobo["_ready"].map(lambda x: READINESS_LABELS.get(x, x)).value_counts().reset_index()
+            r_counts = proc_kobo["_ready"].map(lambda x: READINESS_LABELS["TR"].get(x, x)).value_counts().reset_index()
             r_counts.columns = ["Hazırlık Durumu", "Firma Sayısı"]
             st.dataframe(r_counts, use_container_width=True, hide_index=True)
             st.bar_chart(r_counts.set_index("Hazırlık Durumu")["Firma Sayısı"])
@@ -1346,7 +1749,7 @@ with tab_exec:
             if gaps.empty:
                 st.info("Darboğaz bildirilen firma kaydı bulunmuyor.")
             else:
-                g_counts = gaps.map(lambda x: GAP_LABELS.get(x, x)).value_counts().reset_index()
+                g_counts = gaps.map(lambda x: GAP_LABELS["TR"].get(x, x)).value_counts().reset_index()
                 g_counts.columns = ["Darboğaz Kategorisi", "Firma Sayısı"]
                 st.dataframe(g_counts, use_container_width=True, hide_index=True)
                 st.bar_chart(g_counts.set_index("Darboğaz Kategorisi")["Firma Sayısı"])
@@ -1432,8 +1835,16 @@ with tab_map:
 with tab_firm_pdf:
     st.markdown("### 📄 Firma Bazlı Tek Sayfalık Değerlendirme Raporu & Kanıt Görselleri (PDF)")
     st.caption(
-        "KoboToolbox puan cetvelini kullanarak her firma için 1 sayfalık kurumsal değerlendirme fişi (puan dağılımı, istihdam+makine hazırlığı, teknik bulgular ve 3 saha fotoğrafı) üretir."
+        "KoboToolbox puan cetvelini kullanarak her firma için 1 sayfalık kurumsal değerlendirme fişi üretir. Rapor dilini Türkçe (TR) veya İngilizce (EN) seçebilirsiniz."
     )
+
+    lang_choice = st.radio(
+        "🌐 PDF Rapor Dili Seçimi (Output Language)",
+        options=["Türkçe (TR)", "English (EN)"],
+        horizontal=True,
+        key="pdf_lang_selector",
+    )
+    pdf_lang = "EN" if "EN" in lang_choice else "TR"
 
     with st.expander("🖼️ Saha Fotoğraflarını Klasörden Yükle (Kobo CSV/XLSX kullanıyorsanız dosya adlarıyla otomatik eşleşir)"):
         up_imgs = st.file_uploader(
@@ -1473,12 +1884,14 @@ with tab_firm_pdf:
             ]
             selected_idx = st.selectbox("Raporu oluşturulacak firmayı seçin", range(len(firm_options)), format_func=lambda i: firm_options[i])
             sel_row_df = proc_kobo.iloc[[selected_idx]]
-            single_pdf_bytes = build_companies_pdf(sel_row_df, st.session_state.uploaded_media_bytes, k_tok_val)
+            single_pdf_bytes = build_companies_pdf(sel_row_df, st.session_state.uploaded_media_bytes, k_tok_val, lang=pdf_lang)
             sel_aid = safe_str(sel_row_df.iloc[0], "_app_id", "Firma").replace("/", "_")
+            fn_single = f"{sel_aid}_Assessment_Report_EN.pdf" if pdf_lang == "EN" else f"{sel_aid}_Degerlendirme_Raporu_TR.pdf"
+            lbl_single = "📥 Download Single-Page Assessment PDF (EN)" if pdf_lang == "EN" else "📥 Seçili Firmanın Tek Sayfa PDF Raporunu İndir (TR)"
             st.download_button(
-                label="📥 Seçili Firmanın Tek Sayfa PDF Raporunu İndir",
+                label=lbl_single,
                 data=single_pdf_bytes,
-                file_name=f"{sel_aid}_Degerlendirme_Raporu.pdf",
+                file_name=fn_single,
                 mime="application/pdf",
                 use_container_width=True,
             )
@@ -1500,22 +1913,69 @@ with tab_firm_pdf:
                 st.info("Seçilen filtreye uygun firma bulunamadı.")
             else:
                 b_c1, b_c2 = st.columns(2)
-                merged_pdf = build_companies_pdf(batch_df, st.session_state.uploaded_media_bytes, k_tok_val)
+                merged_pdf = build_companies_pdf(batch_df, st.session_state.uploaded_media_bytes, k_tok_val, lang=pdf_lang)
+                fn_merged = f"ALPS_IOM_Firm_Assessment_Booklet_{len(batch_df)}Firms_EN.pdf" if pdf_lang == "EN" else f"ALPS_IOM_Firma_Degerlendirme_Kitapcigi_{len(batch_df)}Firma_TR.pdf"
                 b_c1.download_button(
-                    label=f"📚 Tek PDF Dosyası ({len(batch_df)} Sayfa)",
+                    label=f"📚 {'Combined PDF (EN)' if pdf_lang == 'EN' else 'Tek PDF Dosyası (TR)'} ({len(batch_df)} Sayfa)",
                     data=merged_pdf,
-                    file_name=f"ALPS_IOM_Firma_Degerlendirme_Kitapcigi_{len(batch_df)}Firma.pdf",
+                    file_name=fn_merged,
                     mime="application/pdf",
                     use_container_width=True,
                 )
-                zip_pdfs = build_companies_zip(batch_df, st.session_state.uploaded_media_bytes, k_tok_val)
+                zip_pdfs = build_companies_zip(batch_df, st.session_state.uploaded_media_bytes, k_tok_val, lang=pdf_lang)
+                fn_zip = f"ALPS_IOM_Individual_Firm_PDFs_{len(batch_df)}_EN.zip" if pdf_lang == "EN" else f"ALPS_IOM_Tekil_Firma_PDFleri_{len(batch_df)}Adet_TR.zip"
                 b_c2.download_button(
-                    label=f"🗜️ Ayrı Ayrı PDF'ler (ZIP - {len(batch_df)} Adet)",
+                    label=f"🗜️ {'ZIP Archive (EN)' if pdf_lang == 'EN' else 'Ayrı PDFler ZIP (TR)'} ({len(batch_df)} Adet)",
                     data=zip_pdfs,
-                    file_name=f"ALPS_IOM_Tekil_Firma_PDFleri_{len(batch_df)}Adet.zip",
+                    file_name=fn_zip,
                     mime="application/zip",
                     use_container_width=True,
                 )
+
+with tab_weekly:
+    st.markdown("### 📋 Haftalık Saha Faaliyet ve Kalite Kontrol Raporu Şablonu (IOM Sunumu)")
+    st.caption(
+        "Aktif KoboToolbox ve rota verilerini otomatik olarak haftalık özet tablolarına aktarır; boş şablon olarak veya saha bulgularınızı ekleyerek Türkçe / İngilizce Word (.docx) dosyası halinde indirebilirsiniz."
+    )
+
+    wc1, wc2, wc3, wc4 = st.columns([1, 1, 1, 1.3])
+    wk_num = wc1.number_input("Raporlama Haftası", min_value=1, max_value=20, value=1, step=1)
+    wk_start = wc2.date_input("Hafta Başlangıcı", value=start_date, key="wk_s_dt")
+    wk_end = wc3.date_input("Hafta Bitişi", value=start_date + datetime.timedelta(days=4), key="wk_e_dt")
+    wk_lang_opt = wc4.radio("Rapor Dili", ["Türkçe (TR)", "English (EN)"], horizontal=True, key="wk_lang_sel")
+    wk_lang = "EN" if "EN" in wk_lang_opt else "TR"
+
+    obs_input = st.text_area(
+        "5.1. Öne Çıkan Saha Bulguları, Randevu/Belge Darboğazları ve Alınan Önlemler",
+        placeholder="Örn: Adıyaman ve Kayseri ekiplerinde randevu teyitleri tamamlandı; 2 işletmede SGK dökümü eksikliği tespit edilerek tamamlanması için ek süre verildi...",
+        height=100,
+    )
+    nxt_input = st.text_area(
+        "5.2. Gelecek Hafta Planlanan Saha Ziyaretleri, Şehir Geçişleri ve QA Hedefleri",
+        placeholder="Örn: E1 ekibi Şanlıurfa ziyaretlerine geçiş yapacak; tamamlanan 120 dosyanın bağımsız ikinci göz kalite kontrolü tamamlanarak IOM'a sunulacaktır...",
+        height=100,
+    )
+
+    wk_docx_bytes = build_weekly_report_docx(
+        lang=wk_lang,
+        week_no=int(wk_num),
+        period_start=wk_start,
+        period_end=wk_end,
+        proc_kobo=proc_kobo,
+        tm_df=tm_df,
+        det_df=det_df,
+        challenges_txt=obs_input,
+        next_week_txt=nxt_input,
+    )
+    wk_fn = f"ALPS_IOM_Weekly_Activity_Report_Week{int(wk_num)}_EN.docx" if wk_lang == "EN" else f"ALPS_IOM_Haftalik_Faaliyet_Raporu_Hafta{int(wk_num)}_TR.docx"
+    wk_btn_lbl = f"📥 Download Weekly Activity Report (.docx - Week {int(wk_num)} EN)" if wk_lang == "EN" else f"📥 Haftalık Faaliyet Raporunu İndir (.docx - Hafta {int(wk_num)} TR)"
+    st.download_button(
+        label=wk_btn_lbl,
+        data=wk_docx_bytes,
+        file_name=wk_fn,
+        mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        use_container_width=True,
+    )
 
 with tab_route:
     k1, k2, k3, k4 = st.columns(4)
